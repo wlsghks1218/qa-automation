@@ -56,7 +56,23 @@
     font: 14px/1.55 "Segoe UI", "Malgun Gothic", "Apple SD Gothic Neo", system-ui, sans-serif;
   }
   button, input { font: inherit; color: inherit; }
-  .wrap { max-width: 1040px; margin: 0 auto; padding: 24px 20px 48px; }
+  .layout { display: grid; grid-template-columns: 232px minmax(0, 1fr); min-height: 100vh; }
+  .side { position: sticky; top: 0; height: 100vh; display: flex; flex-direction: column; gap: 18px; padding: 20px 14px; background: var(--surface); border-right: 1px solid var(--border); box-sizing: border-box; }
+  .logo { display: flex; align-items: center; gap: 10px; padding: 0 6px; }
+  .logo .mark { width: 34px; height: 34px; border-radius: 9px; background: var(--accent); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 13px; letter-spacing: .02em; flex: none; }
+  .logo-text { display: flex; flex-direction: column; line-height: 1.25; }
+  .logo-text b { font-size: 15px; }
+  .logo-text small { color: var(--muted); font-size: 11.5px; }
+  .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 6px; }
+  .side-btn { appearance: none; text-align: left; border: 1px solid var(--border); background: none; color: var(--text); font: inherit; font-size: 13px; padding: 8px 10px; border-radius: 8px; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .side-btn:hover { background: rgba(127, 127, 127, .08); }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 24px 24px 48px; width: 100%; box-sizing: border-box; }
+  @media (max-width: 860px) {
+    .layout { grid-template-columns: 1fr; }
+    .side { position: static; height: auto; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-right: 0; border-bottom: 1px solid var(--border); }
+    .side .tabs { flex-direction: row; flex: 1 1 100%; overflow-x: auto; }
+    .side-foot { margin-top: 0; flex-direction: row; margin-left: auto; }
+  }
 
   header.top { display: flex; align-items: center; gap: 12px; margin-bottom: 28px; }
   .mark {
@@ -241,11 +257,21 @@
   body.remote .local-only { display: none !important; }
   .dash-grid > .card, .set-layout > .card { margin-top: 0; }
   select.url-input { color: var(--text); }
+  /* ── TC 작성 방식 ── */
+  .seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: 16px; padding: 4px; border-radius: 10px; background: var(--bg); border: 1px solid var(--border); }
+  .seg button { appearance: none; border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600; padding: 10px 8px; border-radius: 8px; cursor: pointer; }
+  .seg button small { font-weight: 400; }
+  .seg button[aria-selected="true"] { background: var(--surface); color: var(--accent); box-shadow: var(--shadow); }
+  @media (max-width: 560px) { .seg { grid-template-columns: 1fr; } }
+  #form[data-mode="doc"] .mode-link, #form[data-mode="doc"] .mode-site,
+  #form[data-mode="link"] .mode-doc, #form[data-mode="link"] .mode-site,
+  #form[data-mode="site"] .mode-doc, #form[data-mode="site"] .mode-link { display: none !important; }
   /* ── 탭 ── */
-  .tabs { display: flex; gap: 4px; margin: 18px 0 6px; border-bottom: 1px solid var(--border); overflow-x: auto; }
-  .tabs button { appearance: none; border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600; padding: 10px 16px; border-bottom: 2px solid transparent; margin-bottom: -1px; cursor: pointer; white-space: nowrap; }
-  .tabs button:hover { color: var(--text); }
-  .tabs button[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
+  .tabs { display: flex; flex-direction: column; gap: 2px; }
+  .tabs button { appearance: none; border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600; padding: 9px 10px; border-radius: 8px; cursor: pointer; white-space: nowrap; text-align: left; display: flex; align-items: center; gap: 10px; }
+  .tabs .ico { width: 20px; text-align: center; }
+  .tabs button:hover { color: var(--text); background: rgba(127, 127, 127, .08); }
+  .tabs button[aria-selected="true"] { color: var(--accent); background: var(--accent-weak); }
   .tab-panel { display: none; }
   .tab-panel.active { display: block; }
   /* ── TC 보기 ── */
@@ -370,22 +396,21 @@
 </style>
 </head>
 <body>
-<div class="wrap">
-  <header class="top">
-    <div class="mark">QA</div>
-    <div class="brand">QA_Automation_KC</div>
-    <div class="ver" id="ver">v—</div>
-    <div class="spacer"></div>
-    <button class="icon-btn local-only" id="shareBtn" type="button" style="margin-right:8px">🔗 도메인 공유</button>
-    <button class="icon-btn local-only" id="settingsBtn" type="button">AI 설정 · <span id="llmLabel">—</span></button>
-  </header>
-
-  <nav class="tabs" id="tabs" role="tablist">
-    <button type="button" role="tab" data-tab="dash">Dashboard</button>
-    <button type="button" role="tab" data-tab="write">TC 작성</button>
-    <button type="button" role="tab" data-tab="view">TC 보기</button>
-    <button type="button" role="tab" data-tab="run">TC Run</button>
+<div class="layout">
+<aside class="side">
+  <div class="logo"><span class="mark">KC</span><span class="logo-text"><b>KC QA 자동화</b><small id="ver">v—</small></span></div>
+  <nav class="tabs" id="tabs" role="tablist" aria-orientation="vertical">
+    <button type="button" role="tab" data-tab="dash"><span class="ico">📊</span>Dashboard</button>
+    <button type="button" role="tab" data-tab="write"><span class="ico">✍️</span>TC 작성</button>
+    <button type="button" role="tab" data-tab="view"><span class="ico">📋</span>TC 보기</button>
+    <button type="button" role="tab" data-tab="run"><span class="ico">▶️</span>TC Run</button>
   </nav>
+  <div class="side-foot">
+    <button class="side-btn local-only" id="shareBtn" type="button">🔗 도메인 공유</button>
+    <button class="side-btn local-only" id="settingsBtn" type="button">⚙️ AI 설정 · <span id="llmLabel">—</span></button>
+  </div>
+</aside>
+<div class="wrap">
 
   <section class="card progress" id="progress">
     <div class="phase"><div class="spinner"></div><span id="phaseText">준비 중</span><span class="elapsed" id="elapsed"></span><button class="ghost small stop-btn" type="button" id="stopBtn">중지</button></div>
@@ -408,14 +433,39 @@
       <label class="label" for="setName">TC 묶음 이름 <span class="hint">· 비우면 사이트 주소 · 파일 이름으로</span></label>
       <input class="url-input" id="setName" type="text" maxlength="100" placeholder="예: 회원가입 1차 · 12월 배포 전" autocomplete="off">
     </div>
-    <div class="form-group-title"><span class="tag must">필수</span> 테스트 대상 <span class="hint">· URL 또는 기획서 중 하나는 꼭 필요합니다</span></div>
+    <div class="seg" id="writeMode" role="tablist">
+      <button type="button" data-mode="doc">📄 기획서 문서</button>
+      <button type="button" data-mode="link">🔗 기획서 링크</button>
+      <button type="button" data-mode="site">🔁 역 TC <small>(사이트 URL)</small></button>
+    </div>
+    <p class="hint" id="modeHint" style="margin:8px 0 0"></p>
+    <div class="form-group-title"><span class="tag must">필수</span> <span id="targetTitle">테스트 대상</span></div>
+    <div class="field mode-doc" id="docField">
+      <span class="label">기획서 문서 <span class="hint">· PDF · 이미지 · TXT · MD. 내 TC 파일(CSV)을 넣으면 그 TC 를 그대로 화면과 짝지어 실행합니다</span></span>
+      <div class="drop" id="drop" tabindex="0">
+        <strong>파일을 여기로 드래그하거나 클릭해서 선택</strong>
+        <small>PDF, PNG, JPG, WEBP, TXT, MD · TC 파일(CSV · TSV, TestRail 내보내기 등) · 최대 40MB</small>
+      </div>
+      <div class="file-chip" id="fileChip">
+        <span>📄</span>
+        <span class="name" id="fileName"></span>
+        <span class="size" id="fileSize"></span>
+        <button type="button" id="fileRemove">삭제</button>
+      </div>
+      <input type="file" id="fileInput" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.tsv" hidden>
+    </div>
+
+    <div class="field mode-link" id="linkField">
+      <label class="label" for="specLink">기획서 링크 <span class="hint">· 위키 · Confluence · Notion · Google Docs 공개 링크 등 브라우저로 열리는 주소. 로그인이 필요한 위키는 그 사이트에 저장된 로그인을 씁니다</span></label>
+      <input class="url-input" id="specLink" type="url" placeholder="https://wiki.example.com/spec/123" autocomplete="off" spellcheck="false">
+    </div>
     <div class="field">
-      <label class="label" for="url">URL</label>
+      <label class="label" for="url" id="urlLabel">URL</label>
       <input class="url-input" id="url" type="url" placeholder="https://example.com" autocomplete="off" spellcheck="false">
       <p class="hint" id="projectState" hidden style="margin:6px 0 0"></p>
     </div>
 
-    <div class="form-group-title"><span class="tag rec">권장</span> 로그인 · 기획서 · 범위 · 언어</div>
+    <div class="form-group-title"><span class="tag rec">권장</span> <span id="recTitle">로그인 · 범위 · 언어</span></div>
     <div class="field" id="loginField">
       <span class="label">로그인 <span class="hint">· 로그인해야 보이는 화면까지 테스트할 때. ID/PW · SNS 로그인 · 인증 모두 직접 진행</span></span>
       <div class="login-row">
@@ -430,22 +480,7 @@
       <div class="notice warn" id="loginNotice"></div>
     </div>
 
-    <div class="field">
-      <span class="label">기획서 또는 내 TC 첨부 <span class="hint">· TC 파일(CSV)을 넣으면 내 TC 를 그대로 화면과 짝지어 실행하고 자동화 현황을 보여줍니다</span></span>
-      <div class="drop" id="drop" tabindex="0">
-        <strong>파일을 여기로 드래그하거나 클릭해서 선택</strong>
-        <small>PDF, PNG, JPG, WEBP, TXT, MD · TC 파일(CSV · TSV, TestRail 내보내기 등) · 최대 40MB</small>
-      </div>
-      <div class="file-chip" id="fileChip">
-        <span>📄</span>
-        <span class="name" id="fileName"></span>
-        <span class="size" id="fileSize"></span>
-        <button type="button" id="fileRemove">삭제</button>
-      </div>
-      <input type="file" id="fileInput" accept=".pdf,.png,.jpg,.jpeg,.webp,.txt,.md,.csv,.tsv" hidden>
-    </div>
-
-    <div class="field">
+    <div class="field mode-site" id="scopeField">
       <span class="label">테스트 범위</span>
       <div class="scope">
         <label>
@@ -461,7 +496,7 @@
     </div>
 
 
-    <div class="field">
+    <div class="field mode-site" id="langField">
       <label class="label" for="locale">화면 언어 <span class="hint">· 언어마다 다른 화면이 나오는 서비스(국가별 이용 제한 등)는 테스트할 언어를 골라주세요</span></label>
       <select id="locale" class="url-input" style="max-width:260px">
         <option value="">이 PC 언어 (기본)</option>
@@ -514,7 +549,7 @@
         <b>TC 작성</b>
         <span>브라우저가 화면 요소를 직접 눌러보고 관찰한 동작으로 TC 작성 (기획서 · 내 TC 파일이 있으면 함께) · AI 는 기획서가 있을 때만</span>
       </button>
-      <button class="run-btn ai" id="runAi" type="button" disabled>
+      <button class="run-btn ai mode-site" id="runAi" type="button" disabled>
         <b>AI 로 TC 작성</b>
         <span>위 TC + AI가 화면을 보고 기대 동작 기준 TC 를 추가로 작성 (URL 필요)</span>
       </button>
@@ -582,6 +617,7 @@
 
   <section class="results" id="results"></section>
 </div>
+</div>
 
 <dialog id="shareDialog">
   <form method="dialog" class="ai-form">
@@ -637,29 +673,57 @@
   let timer = null;
 
   // ── 입력 상태 ─────────────────────────────────────────
+  // ── TC 작성 방식: 기획서 문서 · 기획서 링크 · 역 TC(사이트 URL) ──
+  const MODES = {
+    doc: { title: '기획서 문서', url: '실제 사이트 URL <span class="hint">· 선택. 넣으면 기획서 TC 를 화면과 짝지어 TC Run 에서 자동 실행할 수 있게 만듭니다</span>', btn: '기획서로 TC 작성', btnSub: '사내 LLM 이 문서를 읽고 TC 를 씁니다 (TC 파일은 AI 없이 그대로 가져옴)', rec: '로그인 (사이트 URL 을 넣었을 때)', hint: '기획서 문서를 사내 LLM 이 읽고 TC 를 씁니다. 그림만 있는 PDF 도 페이지 그림으로 읽습니다.' },
+    link: { title: '기획서 링크', url: '실제 사이트 URL <span class="hint">· 선택. 넣으면 기획서 TC 를 화면과 짝지어 TC Run 에서 자동 실행할 수 있게 만듭니다</span>', btn: '기획서 링크로 TC 작성', btnSub: '링크를 브라우저로 열어 화면 · 글자를 사내 LLM 이 읽고 TC 를 씁니다', rec: '로그인 (사이트 URL 을 넣었을 때)', hint: '기획서가 있는 페이지 주소를 넣으면 그 페이지를 열어 화면 구간마다 캡처해 읽습니다.' },
+    site: { title: '사이트 URL', url: 'URL', btn: 'TC 작성', btnSub: '하네스가 화면 요소를 직접 눌러 보고 관찰한 동작으로 TC 작성 · AI 사용 안 함', rec: '로그인 · 범위 · 언어', hint: '역 TC: 지금 사이트를 직접 눌러 보고 그 동작으로 TC 를 만듭니다. 기획서 없이 현재 동작을 기준으로 합니다.' },
+  };
+  let writeMode = 'site';
+  try {
+    writeMode = MODES[localStorage.getItem('writeMode')] ? localStorage.getItem('writeMode') : 'site';
+  } catch {}
+  function setWriteMode(m) {
+    writeMode = MODES[m] ? m : 'site';
+    try {
+      localStorage.setItem('writeMode', writeMode);
+    } catch {}
+    const M = MODES[writeMode];
+    $('form').dataset.mode = writeMode;
+    document.querySelectorAll('#writeMode button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.mode === writeMode)));
+    $('targetTitle').textContent = M.title;
+    $('urlLabel').innerHTML = M.url;
+    $('recTitle').textContent = M.rec;
+    $('modeHint').textContent = M.hint;
+    $('runBasic').querySelector('b').textContent = M.btn;
+    $('runBasic').querySelector('span').textContent = M.btnSub;
+    refreshForm();
+  }
+  document.querySelectorAll('#writeMode button').forEach((b) => b.addEventListener('click', () => setWriteMode(b.dataset.mode)));
+  const validLink = () => {
+    try {
+      return /^https?:$/.test(new URL($('specLink').value.trim()).protocol);
+    } catch {
+      return false;
+    }
+  };
+
   function refreshForm() {
     const url = $('url').value.trim();
-    const allRadio = document.querySelector('input[name=scope][value=all]');
-    // 세부 사이트 탐색은 URL이 있어야 가능
-    allRadio.disabled = !url && !!selectedFile;
-    if (allRadio.disabled && allRadio.checked) document.querySelector('input[name=scope][value=single]').checked = true;
-
-    // TC 파일(CSV)은 AI 키가 없어도 규칙 매칭으로 실행된다 (키가 있으면 더 정확한 AI 매칭)
-    const tcFile = !!selectedFile && /\.(csv|tsv)$/i.test(selectedFile.name);
-    $('runBasic').disabled = running || (!url && !selectedFile);
-    // AI 로 TC 작성은 화면을 봐야 하므로 URL 이 필요
-    $('runAi').disabled = running || !url;
-
     const scope = document.querySelector('input[name=scope]:checked').value;
     // 서브도메인 포함은 '세부 사이트 모두'일 때만 의미가 있다
     $('subdomainRow').hidden = scope !== 'all';
-    let hint = 'URL을 입력하거나 기획서를 첨부해주세요.';
-    if (url && selectedFile && scope === 'single') hint = '기획서 TC 를 실제 화면에 짝지어 기획서 기준 TC 로 저장합니다.';
-    else if (url && selectedFile) hint = '기획서 기준 TC 와 사이트 전체 기능 TC 를 함께 작성해 저장합니다.';
-    else if (url) hint = '작성한 TC 는 실행하지 않고 저장만 합니다. AI 로 TC 작성 · 기획서는 사내 LLM 서버를 씁니다 (외부로 나가지 않음).';
-    else if (selectedFile) hint = '기획서로 TC 를 작성합니다. 자동 실행까지 하려면 URL 도 입력해주세요 (URL 이 없으면 보기만 가능).';
+    const ready = writeMode === 'doc' ? !!selectedFile : writeMode === 'link' ? validLink() : !!url;
+    $('runBasic').disabled = running || !ready;
+    // AI 로 TC 작성은 화면을 봐야 하므로 URL 이 필요 (역 TC 에서만)
+    $('runAi').disabled = running || writeMode !== 'site' || !url;
+    let hint;
+    if (writeMode === 'doc') hint = !selectedFile ? '기획서 문서를 넣어주세요.' : url ? '기획서 TC 를 실제 화면에 짝지어 TC 묶음으로 저장합니다 (TC Run 에서 실행 가능).' : '기획서로 TC 를 작성해 저장합니다. 자동 실행까지 하려면 실제 사이트 URL 도 넣어주세요 (없으면 보기만 가능).';
+    else if (writeMode === 'link') hint = !validLink() ? '기획서 링크를 넣어주세요 (https:// 로 시작).' : url ? '기획서 링크로 TC 를 쓰고 실제 화면에 짝지어 저장합니다 (TC Run 에서 실행 가능).' : '기획서 링크로 TC 를 작성해 저장합니다. 자동 실행까지 하려면 실제 사이트 URL 도 넣어주세요 (없으면 보기만 가능).';
+    else hint = !url ? '사이트 URL 을 넣어주세요.' : '작성한 TC 는 실행하지 않고 저장만 합니다. AI 로 TC 작성은 사내 LLM 서버를 씁니다 (외부로 나가지 않음).';
     $('runHint').textContent = running ? '실행 중입니다…' : hint;
   }
+
 
   function setFile(file) {
     $('formError').classList.remove('show');
@@ -682,6 +746,8 @@
 
   $('url').addEventListener('input', refreshForm);
   $('url').addEventListener('keydown', (e) => e.key === 'Enter' && !$('runBasic').disabled && start('basic'));
+  $('specLink').addEventListener('input', refreshForm);
+  $('specLink').addEventListener('keydown', (e) => e.key === 'Enter' && !$('runBasic').disabled && start('basic'));
   $('drop').addEventListener('click', () => $('fileInput').click());
   $('drop').addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && $('fileInput').click());
   $('fileInput').addEventListener('change', (e) => setFile(e.target.files[0]));
@@ -966,7 +1032,7 @@
     const url = $('url').value.trim();
     const scope = document.querySelector('input[name=scope]:checked').value;
     let file = null;
-    if (selectedFile) {
+    if (writeMode === 'doc' && selectedFile) {
       file = { name: selectedFile.name, type: mimeOf(selectedFile), data: await readFile(selectedFile) };
     }
     const useLogin = !$('loginUseRow').hidden && $('useLogin').checked;
@@ -983,7 +1049,7 @@
         xltLocales: [...document.querySelectorAll('input[name=xlt]:checked')].map((el) => el.value),
       },
       scope: { mode: scope, includeSubdomains: scope === 'all' && $('includeSubdomains').checked },
-      spec: { file },
+      spec: { file, link: writeMode === 'link' ? $('specLink').value.trim() : '' },
       safety: { clickAll },
       mode, useLogin, baselineRun,
     };
@@ -1325,7 +1391,7 @@
     const el = $('results');
     if (!r) return el.classList.remove('show');
     const took = Math.round((r.finishedAt - r.startedAt) / 1000);
-    const target = [r.url, r.fileName].filter(Boolean).map(esc).join(' + ');
+    const target = [r.url, r.fileName, r.specLink].filter(Boolean).map(esc).join(' + ');
     const errors = r.errors.map((e) => `<div class="notice error show">${esc(e)}</div>`).join('');
     // 결과는 그 작업의 탭 아래에 보여준다 (TC 작성 → TC 작성 탭, TC Run → TC Run 탭)
     const home = r.task === 'runSet' ? 'tab-run' : 'tab-write';
@@ -1373,7 +1439,7 @@
   let sets = [];
   let viewId = null;
   const fmtDate = (v) => (v ? new Date(v).toLocaleString('ko-KR', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '');
-  const sourceText = (src) => [src.url, src.fileName].filter(Boolean).join(' + ') || '—';
+  const sourceText = (src) => [src.url, src.fileName, src.link].filter(Boolean).join(' + ') || '—';
   const keyOf = (t) => `${t.group} › ${t.title}`;
   const shortTime = (v) => { const d = new Date(v); const p = (n) => String(n).padStart(2, '0'); return `${d.getMonth() + 1}/${d.getDate()} ${p(d.getHours())}:${p(d.getMinutes())}`; };
 
@@ -1741,7 +1807,7 @@
     s.logs.forEach(appendLog);
     if (s.running) { startedAt = Date.now(); setRunning(true, s.phase); showProgress(s.progress); }
     renderResult(s.result);
-    refreshForm();
+    setWriteMode(writeMode);
     await loadSets();
     let tab = null;
     try {

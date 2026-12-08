@@ -112,7 +112,17 @@ async function pdfInBatches(file, { llm, context, onProgress }) {
     else kept.push(pg);
   }
   onProgress(`PDF ${shots.total}쪽 중 ${kept.length}쪽을 ${BATCH_PAGES}쪽씩 읽습니다${skipped.length ? ` (빈 · 제목만 있는 · 같은 페이지 ${skipped.length}쪽 건너뜀)` : ''}`);
+  const doc = await readPagesInBatches({ name: file.name || 'document.pdf', total: shots.total, pages: kept, textOf, llm, context, onProgress });
+  doc.pages = { total: shots.total, read: kept.length, skipped, dropped: doc.dropped };
+  delete doc.dropped;
+  return doc;
+}
 
+/**
+ * 페이지(그림 + 그 페이지 글자)를 BATCH_PAGES 개씩 사내 LLM 에 보여 주고 TC 를 모은다 (PDF · 기획서 링크 공용).
+ * TC 마다 근거 페이지를 확인해 보여 주지 않은 페이지를 근거로 든 TC 는 버리고, 같은 TC 는 합친다.
+ */
+async function readPagesInBatches({ name, total, pages: kept, textOf, llm, context, onProgress }) {
   let title = '';
   const features = [];
   const testCases = [];
@@ -124,7 +134,7 @@ async function pdfInBatches(file, { llm, context, onProgress }) {
     const nums = batch.map((p) => p.page);
     const known = features.length ? `\n지금까지 찾은 기능(같은 기능이면 이 이름을 그대로 쓰세요): ${features.slice(0, 40).join(', ')}` : '';
     const parts = [
-      { kind: 'text', text: `기획서 (${file.name || 'document.pdf'}) 전체 ${shots.total}쪽 중 ${nums.join(', ')}쪽${title ? ` · 문서: ${title}` : ''}${known}` },
+      { kind: 'text', text: `기획서 (${name}) 전체 ${total}쪽 중 ${nums.join(', ')}쪽${title ? ` · 문서: ${title}` : ''}${known}` },
       ...batch.flatMap((p) => [
         { kind: 'text', text: `[${p.page}쪽]${textOf[p.page] ? `\n${textOf[p.page].slice(0, 3000)}` : ''}` },
         { kind: 'file', mimeType: p.mimeType, data: p.data },
@@ -147,10 +157,83 @@ async function pdfInBatches(file, { llm, context, onProgress }) {
       seenTc.add(key);
       testCases.push({ ...tc, steps: tc.steps || [], source: cited.length ? tc.source : `${nums[0]}~${nums[nums.length - 1]}쪽` });
     }
-    onProgress(`${nums[nums.length - 1]}/${shots.total}쪽 읽음 · TC ${testCases.length}건${dropped ? ` (보지 않은 페이지를 근거로 든 TC ${dropped}건 제외)` : ''}`);
+    onProgress(`${nums[nums.length - 1]}/${total}쪽 읽음 · TC ${testCases.length}건${dropped ? ` (보지 않은 페이지를 근거로 든 TC ${dropped}건 제외)` : ''}`);
   }
   testCases.forEach((tc, k) => (tc.id = `TC-${String(k + 1).padStart(3, '0')}`));
-  return { documentTitle: title || file.name, features, testCases, openQuestions, pages: { total: shots.total, read: kept.length, skipped, dropped } };
+  return { documentTitle: title || name, features, testCases, openQuestions, dropped };
+}
+
+// ── 기획서 링크 (위키 · Confluence · Notion · Google Docs 공개 링크 등) ────────────
+// 브라우저로 링크를 열어 화면 높이만큼 나눠 캡처하고, 글자는 보이는 위치에 따라 그 구간에 붙인다 → PDF 와 같은 방식으로 6구간씩 읽음
+const LINK_SEGMENT_H = 1400;
+const LINK_MAX_SEGMENTS = 40;
+
+async function readSpecLink(link, { storageState, onProgress = () => {} } = {}) {
+  const { chromium } = require('@playwright/test');
+  const browser = await chromium.launch({ channel: 'chromium' });
+  try {
+    const context = await browser.newContext({ viewport: { width: 1280, height: LINK_SEGMENT_H }, locale: 'ko-KR', ...(storageState ? { storageState } : {}) });
+    const page = await context.newPage();
+    const res = await page.goto(link, { waitUntil: 'domcontentloaded', timeout: 60000 });
+    if (res && res.status() >= 400) throw new Error(`기획서 링크를 열 수 없습니다 (HTTP ${res.status()}). 주소 · 권한(로그인)을 확인해주세요.`);
+    await page.waitForLoadState('networkidle', { timeout: 15000 }).catch(() => {});
+    // 늦게 그려지는 내용(지연 로딩 그림 · 긴 문서)까지 나오도록 끝까지 한 번 스크롤
+    await page.evaluate(async () => {
+      for (let y = 0; y < document.documentElement.scrollHeight; y += 800) {
+        window.scrollTo(0, y);
+        await new Promise((r) => setTimeout(r, 120));
+      }
+      window.scrollTo(0, 0);
+    });
+    await page.waitForTimeout(800);
+    const info = await page.evaluate((segH) => {
+      const segs = {};
+      const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      while (w.nextNode()) {
+        const n = w.currentNode;
+        const t = (n.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!t) continue;
+        const el = n.parentElement;
+        const st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden' || ['SCRIPT', 'STYLE', 'NOSCRIPT'].includes(el.tagName)) continue;
+        const r = el.getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        const i = Math.floor((r.top + window.scrollY) / segH);
+        (segs[i] = segs[i] || []).push(t);
+      }
+      return { title: document.title, height: document.documentElement.scrollHeight, segs };
+    }, LINK_SEGMENT_H);
+    const count = Math.min(LINK_MAX_SEGMENTS, Math.max(1, Math.ceil(info.height / LINK_SEGMENT_H)));
+    onProgress(`기획서 링크 "${info.title || link}": 화면 ${count}구간으로 나눠 캡처합니다${info.height > LINK_SEGMENT_H * LINK_MAX_SEGMENTS ? ` (앞 ${LINK_MAX_SEGMENTS}구간만)` : ''}`);
+    const pages = [];
+    const textOf = {};
+    for (let i = 0; i < count; i++) {
+      const y = i * LINK_SEGMENT_H;
+      const h = Math.min(LINK_SEGMENT_H, info.height - y);
+      if (h <= 20) break;
+      const shot = await page.screenshot({ fullPage: true, clip: { x: 0, y, width: 1280, height: h } });
+      const text = [...new Set(info.segs[i] || [])].join('\n');
+      // 글자도 거의 없고 캡처도 작으면(빈 여백) 건너뜀
+      if (text.length < 10 && shot.length < 15000) continue;
+      pages.push({ page: i + 1, mimeType: 'image/png', data: shot.toString('base64') });
+      textOf[i + 1] = text;
+    }
+    if (!pages.length) throw new Error('기획서 링크에서 읽을 내용을 찾지 못했습니다 (빈 페이지이거나 로그인이 필요한 페이지일 수 있습니다).');
+    return { title: info.title, total: count, pages, textOf };
+  } finally {
+    await browser.close();
+  }
+}
+
+/** 기획서 링크 → TC. storageState: 그 사이트에 저장된 로그인(있으면) */
+async function generateLinkTestCases(link, { url, llm, storageState, onProgress = () => {} }) {
+  const context = url ? `\n\n테스트 대상 URL: ${url}` : '';
+  const read = await readSpecLink(link, { storageState, onProgress });
+  const doc = await readPagesInBatches({ name: read.title || link, total: read.total, pages: read.pages, textOf: read.textOf, llm, context, onProgress });
+  doc.pages = { total: read.total, read: read.pages.length, skipped: [], dropped: doc.dropped };
+  doc.sourceLink = link;
+  delete doc.dropped;
+  return doc;
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -297,4 +380,4 @@ function toCsv(doc) {
   return '﻿' + [header.map(esc).join(','), ...rows].join('\r\n');
 }
 
-module.exports = { generateDocTestCases, mapDocToFeatures, validateMappings, toCsv };
+module.exports = { generateDocTestCases, generateLinkTestCases, readSpecLink, mapDocToFeatures, validateMappings, toCsv };

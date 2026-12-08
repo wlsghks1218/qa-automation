@@ -9,7 +9,7 @@ const {
 } = require('./paths');
 require('dotenv').config({ path: ENV_PATH, quiet: true });
 
-const { generateDocTestCases, mapDocToFeatures, toCsv } = require('./doc-testcases');
+const { generateDocTestCases, generateLinkTestCases, mapDocToFeatures, toCsv } = require('./doc-testcases');
 const { importTcFile, looksLikeTcFile, ruleMapTcs } = require('./tc-import');
 const { PROVIDERS, isReady, checkLocal } = require('./llm');
 const { company } = require('./company');
@@ -579,14 +579,16 @@ async function saveTcSet(config, result, { generated, plan, mappings, aiMappings
   setPhase('TC 묶음 저장 중');
   const url = config.target.url;
   const file = config.spec.file;
-  const source = { type: url && file ? 'url+doc' : url ? 'url' : 'doc', url: url || null, fileName: file ? file.name : null, mode: config.mode };
+  const link = config.spec.link || null;
+  const source = { type: file || link ? (url ? 'url+doc' : 'doc') : 'url', url: url || null, fileName: file ? file.name : null, link, mode: config.mode };
   let casesHtml = null;
   try {
     if (plan || result.doc) casesHtml = buildCasesHtml({ plan, result });
   } catch (e) {
     log(`[경고] TC 보기 화면을 만들지 못했습니다: ${e.message}`);
   }
-  const fallbackName = url ? `${new URL(url).host}${file ? ` + ${file.name}` : ''}` : file ? file.name : result.id;
+  const docName = file ? file.name : link ? (result.doc && result.doc.documentTitle) || new URL(link).host : '';
+  const fallbackName = url ? `${new URL(url).host}${docName ? ` + ${docName}` : ''}` : docName || result.id;
   const meta = await tcSets.create({
     id: result.id, name: config.name || fallbackName, source, config: storableConfig(config), appVersion: VERSION,
     generatedDir: generated ? GENERATED_DIR : null,
@@ -608,6 +610,7 @@ async function runJob(config) {
   // TC Run: 저장된 TC 묶음 (분석 · TC 작성 없이 그 테스트 코드에서 고른 것만 실행)
   const fromSet = task === 'runSet' ? tcSets.get(config.tcSetId) : null;
   const file = config.spec.file;
+  const specLink = config.spec.link || '';
   const browsers = config.runtime.browsers;
   const clickAll = config.safety.clickAll;
   const id = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -636,6 +639,7 @@ async function runJob(config) {
   const result = {
     id, url, scope, mode, browsers, runDir,
     fileName: file ? file.name : null,
+    specLink: config.spec.link || null,
     startedAt: Date.now(),
     doc: null, ai: null, tests: null, reportUrl: null, errors: [],
     task, ...(fromSet ? { tcSet: { id: fromSet.id, name: fromSet.name } } : {}),
@@ -675,6 +679,25 @@ async function runJob(config) {
       } catch (e) {
         result.errors.push(`기획서 분석 실패: ${e.message}`);
         log(`[기획서] 실패: ${e.message}`);
+      }
+      checkStop();
+    } else if (specLink) {
+      // 기획서 링크: 브라우저로 열어 화면 구간 캡처 + 글자 → 사내 LLM 이 TC 작성 (그 사이트에 저장된 로그인이 있으면 사용)
+      setPhase('기획서 링크 읽고 TC 작성 중');
+      log(`[기획서 링크] ${specLink} 읽는 중 (${llm.label} · ${llm.model})...`);
+      let linkAuth = null;
+      try {
+        if (authInfo(specLink).saved) {
+          linkAuth = openAuth(specLink);
+          log(`[기획서 링크] ${new URL(specLink).host} 에 저장된 로그인으로 엽니다.`);
+        }
+        result.doc = await generateLinkTestCases(specLink, { url, llm, storageState: linkAuth && linkAuth.path, onProgress: (m) => log(`[기획서 링크] ${m}`) });
+        log(`[기획서 링크] TC ${result.doc.testCases.length}건 작성 완료`);
+      } catch (e) {
+        result.errors.push(`기획서 링크 읽기 실패: ${e.message}`);
+        log(`[기획서 링크] 실패: ${e.message}`);
+      } finally {
+        if (linkAuth) linkAuth.cleanup();
       }
       checkStop();
     }
@@ -1275,11 +1298,19 @@ const server = http.createServer(async (req, res) => {
       const file = config.spec.file;
       if (mode === 'ai' && !url) return json(res, 400, { error: 'AI 테스트는 URL이 필요합니다.' });
       // 사용자 TC 파일(CSV)은 AI 없이도 규칙 매칭으로 실행할 수 있다
-      if ((mode === 'ai' || (file && !looksLikeTcFile(file))) && !currentLlm().ready) {
+      const specLink = config.spec.link || '';
+      if (specLink) {
+        try {
+          if (!/^https?:$/.test(new URL(specLink).protocol)) throw new Error();
+        } catch {
+          return json(res, 400, { error: '기획서 링크가 올바른 주소가 아닙니다. (예: https://wiki.example.com/page)' });
+        }
+      }
+      if ((mode === 'ai' || specLink || (file && !looksLikeTcFile(file))) && !currentLlm().ready) {
         return json(res, 400, { error: currentLlm().local ? `${currentLlm().label} 서버 주소가 필요합니다. 상단 'AI 설정'에서 입력해주세요.` : `${currentLlm().label} API Key가 필요합니다. 상단 'AI 설정'에서 입력해주세요.` });
       }
       // 사내 LLM 이 필요한 실행이면 시작 전에 연결부터 확인 (분석을 다 하고 나서 실패하지 않도록)
-      if ((mode === 'ai' || (file && !looksLikeTcFile(file))) && currentLlm().local) {
+      if ((mode === 'ai' || specLink || (file && !looksLikeTcFile(file))) && currentLlm().local) {
         const llm = currentLlm();
         const check = await checkLocal({ baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model });
         if (!check.ok) {
@@ -1289,7 +1320,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 400, { error: how });
         }
       }
-      if (!url && !file) return json(res, 400, { error: 'URL 또는 기획서를 입력해주세요.' });
+      if (!url && !file && !specLink) return json(res, 400, { error: 'URL · 기획서 문서 · 기획서 링크 중 하나를 넣어주세요.' });
       const missing = secretRefsOf(config).filter((ref) => secrets.readSecret(ref) === null);
       if (missing.length) return json(res, 400, { error: `저장된 비밀값을 찾을 수 없습니다 (${missing.join(', ')}). 다시 입력해주세요.` });
       if (url) {

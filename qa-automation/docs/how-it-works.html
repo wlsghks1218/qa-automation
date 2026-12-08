@@ -71,12 +71,12 @@
 <h2>1. 한눈에 보기</h2>
 <div class="flow">
   <div class="row">
-    <div class="step in"><div class="n">화면 구성 · 탭 4개</div><div class="t">TC 작성 → TC 보기 → TC Run → Dashboard</div><div class="d"><b>TC 작성</b>(STEP 1~4): 만든 TC 를 <b>TC 묶음</b>으로 저장만 함 · <b>TC 보기</b>: 묶음의 TC 확인 · 이름 바꾸기 · 삭제 · <b>TC Run</b>(STEP 5): 묶음에서 TC 를 골라(전체 · 페이지별 · 지난번 실패만) 실행 — 다시 분석하지 않음 · <b>Dashboard</b>(STEP 6): 묶음의 실행 결과를 모아 차트로</div></div>
+    <div class="step in"><div class="n">화면 구성 · 탭 4개</div><div class="t">TC 작성 → TC 보기 → TC Run → Dashboard</div><div class="d">왼쪽 메뉴 · <b>TC 작성</b>(STEP 1~4): <b>기획서 문서</b> · <b>기획서 링크</b> · <b>역 TC</b>(사이트 URL) 중 골라 만든 TC 를 <b>TC 묶음</b>으로 저장만 함 · <b>TC 보기</b>: 묶음의 TC 확인 · 이름 바꾸기 · 삭제 · <b>TC Run</b>(STEP 5): 묶음에서 TC 를 골라(전체 · 페이지별 · 지난번 실패만) 실행 — 다시 분석하지 않음 · <b>Dashboard</b>(STEP 6): 묶음의 실행 결과를 모아 차트로</div></div>
     <div class="side"><b>TC 묶음</b> = 테스트 코드 + 분석 결과 + 기획서 TC 한 벌<br>한 번 작성해 두고 여러 번 · 일부만 실행할 수 있음<br>실행 결과는 묶음별로 쌓여 Dashboard 에 모임</div>
   </div>
   <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>
   <div class="row">
-    <div class="step in"><div class="n">STEP 1 · TC 작성 탭</div><div class="t">입력</div><div class="d">[필수] URL 또는 기획서 · [권장] TC 묶음 이름 · 로그인 · 기획서/내 TC 파일(CSV) · 범위 · 화면 언어 · 다국어 · [선택] 동작 확인 범위 · 승인된 기준 · 시나리오 폴더 · 결과 폴더 (브라우저는 TC Run 에서 고름)</div></div>
+    <div class="step in"><div class="n">STEP 1 · TC 작성 탭</div><div class="t">입력</div><div class="d">세 가지 중 하나: <b>기획서 문서</b>(PDF · 이미지 · TXT · MD · 내 TC CSV) · <b>기획서 링크</b>(위키 · Confluence · Notion · Google Docs 등 브라우저로 열리는 주소) · <b>역 TC</b>(사이트 URL — 지금 동작으로 TC) · 기획서 방식은 실제 사이트 URL 을 함께 넣으면 자동 실행 가능 · [권장] TC 묶음 이름 · 로그인 · 범위 · 화면 언어 · 다국어 (브라우저는 TC Run 에서 고름)</div></div>
     <div class="side"><b>로그인이 필요한 사이트</b><br>로그인 창에서 사람이 직접 로그인(ID/PW · SNS · 인증) → 로그인 상태를 암호화해 저장하고 이후 모든 단계에 사용<br><b>AI 설정</b> <b>사내 LLM 만</b>: 회사 서버의 Ollama + Gemma 등 (외부 AI 없음, 회사 기본 주소는 company.json)<br><b>같은 사이트를 다시 입력</b>하면 지난 설정으로 자동 채움</div>
   </div>
   <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>
@@ -113,6 +113,7 @@
 <table>
   <tr><th>항목</th><th>내용</th></tr>
   <tr><td class="k">URL</td><td>테스트할 사이트 주소. 기획서만 넣으면 TC 작성까지만 진행</td></tr>
+  <tr><td class="k">기획서 링크</td><td>링크를 브라우저로 열어 끝까지 스크롤한 뒤 화면 높이(1400px)씩 나눠 캡처하고, 글자는 보이는 위치의 구간에 붙여 사내 LLM 에 6구간씩 전달 (PDF 와 같은 방식, 최대 40구간). 로그인이 필요한 위키는 그 사이트에 저장된 로그인으로 엶</td></tr>
   <tr><td class="k">기획서 첨부</td><td>PDF · 이미지 · 문서. <b>사내 LLM</b>(회사 서버의 Ollama + Gemma 등)이 읽음 — 자료가 회사 밖으로 나가지 않음</td></tr>
   <tr><td class="k">내 TC 첨부</td><td>TC 파일(CSV · TSV, TestRail 내보내기 등)을 넣으면 AI로 새로 쓰지 않고 <b>내 TC를 그대로</b> 화면 요소와 짝지어 실행하고 "내 TC 대비 자동화 현황"을 보여줌. AI Key가 없으면 화면 요소 이름 · 문구 · 일반 UI 용어(뒤로가기 = Back 등)가 같은 TC만 규칙으로 짝지음</td></tr>
   <tr><td class="k">화면 언어</td><td>테스트할 언어(이 PC 언어 · 한국어 · 영어 · 일본어 · 중국어 번체 · 태국어). 언어마다 다른 화면이 나오는 서비스에 사용. <b>다국어(XLT) 함께 확인</b>에서 고른 언어마다 같은 화면을 열어 번역 상태를 확인</td></tr>
@@ -366,7 +367,7 @@
   <tr><td><code>llm.js</code></td><td>사내 LLM(Ollama 등) 호출 (JSON 결과). 기획서는 글자 + 페이지 그림, 응답을 오래 기다릴 수 있게 longFetch</td><td><code>generateJson</code> · <code>local</code> · <code>pdfText</code> · <code>checkLocal</code></td></tr>
   <tr><td><code>company.js</code></td><td>회사 기본 AI 서버 주소(company.json · 환경 변수). 주소만, 키는 넣지 않음</td><td><code>company</code></td></tr>
   <tr><td><code>pdf-pages.js</code></td><td>PDF 페이지 → 그림 + 내용 양 · 중복 판별값</td><td><code>renderPdfPages</code></td></tr>
-  <tr><td><code>doc-testcases.js</code></td><td>기획서 → TC, 기획서 TC ↔ 화면 요소 매핑, CSV 내보내기</td><td><code>generateDocTestCases</code> · <code>pdfInBatches</code> · <code>mapDocToFeatures</code></td></tr>
+  <tr><td><code>doc-testcases.js</code></td><td>기획서 → TC, 기획서 TC ↔ 화면 요소 매핑, CSV 내보내기</td><td><code>generateDocTestCases</code> · <code>generateLinkTestCases</code> · <code>readPagesInBatches</code> · <code>mapDocToFeatures</code></td></tr>
   <tr><td><code>tc-import.js</code></td><td>사용자 TC 파일 읽기 · 규칙 매칭</td><td><code>importTcFile</code> · <code>ruleMapTcs</code></td></tr>
   <tr><td><code>site-ai.js</code></td><td>URL AI 테스트: 스크린샷 + 화면 요소 → AI TC · 화면 이슈</td><td><code>analyzeSiteWithAi</code></td></tr>
   <tr><td><code>cases-report.js</code></td><td>케이스 보기 페이지(cases.html)</td><td><code>buildCasesHtml</code></td></tr>
