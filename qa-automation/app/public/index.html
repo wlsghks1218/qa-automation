@@ -280,6 +280,17 @@
   .tabs button[aria-selected="true"] { color: var(--accent); background: var(--accent-weak); }
   .tab-panel { display: none; }
   .tab-panel.active { display: block; }
+  /* ── Work Flow · Update Log ── */
+  .tabs-sep { height: 1px; background: var(--border); margin: 8px 6px; }
+  @media (max-width: 860px) { .tabs-sep { width: 1px; height: auto; margin: 4px 2px; } }
+  .doc-frame { width: 100%; height: calc(100vh - 190px); min-height: 520px; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
+  .log-item { margin-top: 14px; }
+  .log-item h3 { margin: 0; font-size: 16px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+  .log-item h3 small { color: var(--muted); font-weight: 400; font-size: 12.5px; }
+  .log-item ul { margin: 8px 0 0; padding-left: 20px; line-height: 1.6; }
+  .log-item li { margin: 2px 0; }
+  .log-item .now { font-size: 11px; font-weight: 700; color: var(--pass); background: var(--pass-weak); border-radius: 999px; padding: 2px 8px; }
+  .log-item mark { background: var(--warn-weak); color: inherit; border-radius: 3px; }
   /* ── TC 보기 ── */
   .set-layout { display: grid; grid-template-columns: minmax(220px, 300px) 1fr; gap: 16px; align-items: start; }
   @media (max-width: 860px) { .set-layout { grid-template-columns: 1fr; } }
@@ -410,6 +421,9 @@
     <button type="button" role="tab" data-tab="write"><span class="ico">✍️</span>TC 작성</button>
     <button type="button" role="tab" data-tab="view"><span class="ico">📋</span>TC 보기</button>
     <button type="button" role="tab" data-tab="run"><span class="ico">▶️</span>TC Run</button>
+    <div class="tabs-sep"></div>
+    <button type="button" role="tab" data-tab="flow"><span class="ico">🗺️</span>Work Flow</button>
+    <button type="button" role="tab" data-tab="log"><span class="ico">📝</span>Update Log</button>
   </nav>
   <div class="side-foot">
     <button class="side-btn local-only" id="shareBtn" type="button">🔗 도메인 공유</button>
@@ -612,6 +626,24 @@
     </section>
     <section class="card" id="dashPickCard" hidden><div class="picker" id="dashPicker"></div></section>
     <div id="dashBody"></div>
+  </div>
+
+  <div class="tab-panel" id="tab-flow" role="tabpanel">
+    <div class="set-head">
+      <h1 style="margin:0">Work Flow</h1>
+      <span class="grow"></span>
+      <a class="ghost small" href="/docs/workflow" target="_blank">새 창으로 보기</a>
+      <a class="ghost small" href="/docs/workflow.pdf" target="_blank">PDF</a>
+    </div>
+    <p class="lead">이 프로그램이 어떻게 동작하는지 정리한 설명서입니다 (흐름도 · 단계별 설명 · 코드북 · 버전 이력). 버전을 올릴 때마다 함께 갱신되고, PDF 와 같은 내용입니다.</p>
+    <iframe class="doc-frame" id="flowFrame" title="동작 흐름 설명서"></iframe>
+  </div>
+
+  <div class="tab-panel" id="tab-log" role="tabpanel">
+    <h1>Update Log</h1>
+    <p class="lead">버전마다 바뀐 내용입니다 (최신 순). <span id="logVersion"></span></p>
+    <section class="card dash-filters"><input class="url-input" id="logFilter" type="search" placeholder="변경 내용 · 버전으로 찾기" autocomplete="off"></section>
+    <div id="logList"></div>
   </div>
 
   <section class="results" id="results"></section>
@@ -1408,7 +1440,7 @@
   }
 
   // ── 탭 ────────────────────────────────────────────────
-  const TABS = ['dash', 'write', 'view', 'run'];
+  const TABS = ['dash', 'write', 'view', 'run', 'flow', 'log'];
   function showTab(name) {
     if (!TABS.includes(name)) name = 'write';
     document.querySelectorAll('#tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
@@ -1416,9 +1448,31 @@
     try {
       localStorage.setItem('tab', name);
     } catch {}
-    if (name !== 'write') loadSets();
+    if (['dash', 'view', 'run'].includes(name)) loadSets();
+    // Work Flow: 열 때마다 최신 설명서 (서버가 docs/how-it-works.html 을 그때 채워서 보여줌)
+    if (name === 'flow') $('flowFrame').src = `/docs/workflow?t=${Date.now()}`;
+    if (name === 'log') loadLog();
   }
   document.querySelectorAll('#tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+
+  // ── Update Log ────────────────────────────────────────
+  let logData = null;
+  async function loadLog() {
+    logData = await fetch('/api/changelog').then((r) => r.json()).catch(() => null);
+    drawLog();
+  }
+  function drawLog() {
+    if (!logData) return ($('logList').innerHTML = '<p class="hint">버전 이력을 불러오지 못했습니다.</p>');
+    $('logVersion').textContent = `지금 버전 v${logData.version} · 모두 ${logData.entries.length}개 버전`;
+    const q = $('logFilter').value.trim().toLowerCase();
+    const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, (c) => `\\${c}`);
+    const mark = (t) => (q ? esc(t).replace(new RegExp(escRe(esc(q)), 'gi'), (m) => `<mark>${m}</mark>`) : esc(t));
+    const list = logData.entries.filter((v) => !q || `v${v.version} ${v.date} ${v.changes.join(' ')}`.toLowerCase().includes(q));
+    $('logList').innerHTML = list.length
+      ? list.map((v) => `<section class="card log-item"><h3>v${esc(v.version)} <small>${esc(v.date)}${v.tag ? ` · ${esc(v.tag)}` : ''}</small>${v.version === logData.version ? '<span class="now">지금 버전</span>' : ''}</h3><ul>${v.changes.map((c) => `<li>${mark(c)}</li>`).join('')}</ul></section>`).join('')
+      : '<section class="card log-item"><p class="hint">맞는 기록이 없습니다.</p></section>';
+  }
+  $('logFilter').addEventListener('input', drawLog);
 
   // ── TC 묶음 목록 (세 탭이 함께 쓴다) ─────────────────────
   let sets = [];

@@ -1159,6 +1159,21 @@ const server = http.createServer(async (req, res) => {
       const sid = new URL(req.url, APP_URL).searchParams.get('set');
       return json(res, 200, dashboardOf(sid));
     }
+    // Work Flow 탭(동작 흐름 설명서) · 설명서 PDF · Update Log 탭(버전 이력)
+    if (req.method === 'GET' && pathname === '/docs/workflow') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-cache' });
+      return res.end(require('../scripts/lib/doc-render').renderDoc());
+    }
+    if (req.method === 'GET' && pathname === '/docs/workflow.pdf') {
+      const pdf = fs.readdirSync(path.join(CODE_ROOT, 'docs')).find((n) => /_동작흐름\.pdf$/.test(n));
+      if (!pdf) return json(res, 404, { error: '설명서 PDF 가 아직 없습니다 (npm run doc).' });
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(pdf)}` });
+      return fs.createReadStream(path.join(CODE_ROOT, 'docs', pdf)).pipe(res);
+    }
+    if (req.method === 'GET' && pathname === '/api/changelog') {
+      const d = require('../scripts/lib/doc-render');
+      return json(res, 200, { version: d.versionInfo().version, entries: d.changelog(), tags: d.deployTags() });
+    }
     if (req.method === 'GET' && pathname.startsWith('/results/')) {
       const { base, rel } = resolveResultFile(pathname.slice(9));
       return sendFile(res, base, rel);

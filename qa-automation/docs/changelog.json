@@ -254,5 +254,15 @@
       "고정 주소: settings.json 에 namedTunnel { name, host } 가 있으면 Cloudflare 이름 있는 터널로 열어 주소가 바뀌지 않음 (qa.kcplayground.com). 없으면 예전처럼 임시 주소",
       "설정 방법: cloudflared tunnel login → tunnel create → tunnel route dns (README '고정 주소')"
     ]
+  },
+  {
+    "version": "0.025",
+    "date": "2026-12-08",
+    "tag": "qa-kc-v0.025",
+    "changes": [
+      "Work Flow 탭: 동작 흐름 설명서(흐름도 · 단계별 설명 · 코드북 · 자가 검증 · 버전 이력)를 화면에서 바로 보기, PDF 와 같은 내용 · 열 때마다 최신 (새 창 · PDF 버튼)",
+      "Update Log 탭: 버전별 변경 기록을 최신순으로, 지금 버전 표시 · 찾기(일치 부분 강조)",
+      "설명서 PDF 와 Work Flow 탭이 같은 렌더러(scripts/lib/doc-render.js)를 써서 항상 같은 내용"
+    ]
   }
 ]

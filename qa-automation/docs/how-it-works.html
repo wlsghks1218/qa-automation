@@ -71,8 +71,8 @@
 <h2>1. 한눈에 보기</h2>
 <div class="flow">
   <div class="row">
-    <div class="step in"><div class="n">화면 구성 · 탭 4개</div><div class="t">TC 작성 → TC 보기 → TC Run → Dashboard</div><div class="d">왼쪽 메뉴 · <b>TC 작성</b>(STEP 1~4): <b>기획서 첨부</b>(여러 개) · <b>기획서 링크</b>(여러 개) · <b>역 TC</b>(사이트 URL) 중 하나 이상 넣어 만든 TC 를 <b>TC 묶음</b>으로 저장만 함 · <b>TC 보기</b>: 묶음의 TC 확인 · 이름 바꾸기 · 삭제 · <b>TC Run</b>(STEP 5): 묶음에서 TC 를 골라(전체 · 페이지별 · 지난번 실패만) 실행 — 다시 분석하지 않음 · <b>Dashboard</b>(STEP 6): 묶음의 실행 결과를 모아 차트로</div></div>
-    <div class="side"><b>TC 묶음</b> = 테스트 코드 + 분석 결과 + 기획서 TC 한 벌<br>한 번 작성해 두고 여러 번 · 일부만 실행할 수 있음<br>실행 결과는 묶음별로 쌓여 Dashboard 에 모임</div>
+    <div class="step in"><div class="n">화면 구성 · 왼쪽 메뉴</div><div class="t">TC 작성 → TC 보기 → TC Run → Dashboard (+ Work Flow · Update Log)</div><div class="d">왼쪽 메뉴 · <b>TC 작성</b>(STEP 1~4): <b>기획서 첨부</b>(여러 개) · <b>기획서 링크</b>(여러 개) · <b>역 TC</b>(사이트 URL) 중 하나 이상 넣어 만든 TC 를 <b>TC 묶음</b>으로 저장만 함 · <b>TC 보기</b>: 묶음의 TC 확인 · 이름 바꾸기 · 삭제 · <b>TC Run</b>(STEP 5): 묶음에서 TC 를 골라(전체 · 페이지별 · 지난번 실패만) 실행 — 다시 분석하지 않음 · <b>Dashboard</b>(STEP 6): 묶음의 실행 결과를 모아 차트로</div></div>
+    <div class="side"><b>TC 묶음</b> = 테스트 코드 + 분석 결과 + 기획서 TC 한 벌<br>한 번 작성해 두고 여러 번 · 일부만 실행할 수 있음<br>실행 결과는 묶음별로 쌓여 Dashboard 에 모임<br><b>Work Flow</b> = 이 설명서 · <b>Update Log</b> = 버전 이력 (버전을 올리면 자동으로 최신)</div>
   </div>
   <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>
   <div class="row">
@@ -87,12 +87,12 @@
   <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>
   <div class="row">
     <div class="step core"><div class="n">STEP 3 · 하네스 generate-specs.js</div><div class="t">페이지마다 화면 분석</div><div class="d">버튼 · 링크 · 배너 · 입력창 · 검색창 · 드롭다운 · 표 · 문구 · 이미지 · 롤링 배너를 찾고, <b>실제로 눌러서</b> 무슨 일이 일어나는지 관찰 (시작 페이지는 탭 3개로 동시에 · 페이지당 시간 한도 · 끝에 다시 열어 바뀐 실시간 콘텐츠는 제외)</div></div>
-    <div class="side"><b>기획서를 넣은 경우</b> AI(외부 또는 사내 LLM)가 기획서로 TC를 쓰고, <b>내 TC 파일을 넣은 경우</b> 그 TC를 그대로 읽어서, STEP 3에서 찾은 화면 요소와 연결 (AI 가 없으면 이름 · 문구 · UI 용어 규칙으로 연결)<br><b>사내 LLM</b> 은 PDF 를 직접 못 받아 앱이 글자 + 페이지 그림으로 바꿔 보냄</div>
+    <div class="side"><b>기획서(파일 · 링크)를 넣은 경우</b> 사내 LLM 이 기획서로 TC를 쓰고, <b>내 TC 파일을 넣은 경우</b> 그 TC를 그대로 읽어서, STEP 3에서 찾은 화면 요소와 연결 (AI 가 없으면 이름 · 문구 · UI 용어 규칙으로 연결)<br><b>사내 LLM</b> 은 PDF 를 직접 못 받아 앱이 글자 + 페이지 그림으로 바꿔 보냄</div>
   </div>
   <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>
   <div class="row">
     <div class="step core"><div class="n">STEP 4</div><div class="t">테스트 케이스 생성 → TC 묶음 저장</div><div class="d">화면 위→아래 순서로 요소마다 <b>노출 · 문구 · 동작</b> 확인 항목 + 페이지마다 로드 · 모바일 · 접근성 · 다국어 점검, 규칙 기반 오타 의심 검사 → 테스트 코드 · 분석 결과 · 기획서 TC · <code>cases.html</code> 을 <b>TC 묶음</b>으로 저장 (실행은 하지 않음, <b>TC 보기</b> 탭에서 확인)</div></div>
-    <div class="side"><b>시나리오 폴더에 JSON 이 있으면</b> 사용자 흐름 테스트도 만듦 (운영 서버 · 탈퇴 · 결제는 제외)<br><b>AI 테스트 버튼</b> 화면 캡처 + 요소 목록을 AI(외부 또는 사내 LLM)에게 보내 기대 동작 TC와 화면 이슈를 추가</div>
+    <div class="side"><b>시나리오 폴더에 JSON 이 있으면</b> 사용자 흐름 테스트도 만듦 (운영 서버 · 탈퇴 · 결제는 제외)<br><b>AI 로 TC 작성 버튼</b> 화면 캡처 + 요소 목록을 사내 LLM 에게 보내 기대 동작 TC와 화면 이슈를 추가</div>
   </div>
   <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>
   <div class="row">
