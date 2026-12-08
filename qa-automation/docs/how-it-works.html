@@ -71,12 +71,12 @@
 <h2>1. 한눈에 보기</h2>
 <div class="flow">
   <div class="row">
-    <div class="step in"><div class="n">화면 구성 · 탭 4개</div><div class="t">TC 작성 → TC 보기 → TC Run → Dashboard</div><div class="d">왼쪽 메뉴 · <b>TC 작성</b>(STEP 1~4): <b>기획서 문서</b> · <b>기획서 링크</b> · <b>역 TC</b>(사이트 URL) 중 골라 만든 TC 를 <b>TC 묶음</b>으로 저장만 함 · <b>TC 보기</b>: 묶음의 TC 확인 · 이름 바꾸기 · 삭제 · <b>TC Run</b>(STEP 5): 묶음에서 TC 를 골라(전체 · 페이지별 · 지난번 실패만) 실행 — 다시 분석하지 않음 · <b>Dashboard</b>(STEP 6): 묶음의 실행 결과를 모아 차트로</div></div>
+    <div class="step in"><div class="n">화면 구성 · 탭 4개</div><div class="t">TC 작성 → TC 보기 → TC Run → Dashboard</div><div class="d">왼쪽 메뉴 · <b>TC 작성</b>(STEP 1~4): <b>기획서 첨부</b>(여러 개) · <b>기획서 링크</b>(여러 개) · <b>역 TC</b>(사이트 URL) 중 하나 이상 넣어 만든 TC 를 <b>TC 묶음</b>으로 저장만 함 · <b>TC 보기</b>: 묶음의 TC 확인 · 이름 바꾸기 · 삭제 · <b>TC Run</b>(STEP 5): 묶음에서 TC 를 골라(전체 · 페이지별 · 지난번 실패만) 실행 — 다시 분석하지 않음 · <b>Dashboard</b>(STEP 6): 묶음의 실행 결과를 모아 차트로</div></div>
     <div class="side"><b>TC 묶음</b> = 테스트 코드 + 분석 결과 + 기획서 TC 한 벌<br>한 번 작성해 두고 여러 번 · 일부만 실행할 수 있음<br>실행 결과는 묶음별로 쌓여 Dashboard 에 모임</div>
   </div>
   <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>
   <div class="row">
-    <div class="step in"><div class="n">STEP 1 · TC 작성 탭</div><div class="t">입력</div><div class="d">세 가지 중 하나: <b>기획서 문서</b>(PDF · 이미지 · TXT · MD · 내 TC CSV) · <b>기획서 링크</b>(위키 · Confluence · Notion · Google Docs 등 브라우저로 열리는 주소) · <b>역 TC</b>(사이트 URL — 지금 동작으로 TC) · 기획서 방식은 실제 사이트 URL 을 함께 넣으면 자동 실행 가능 · [권장] TC 묶음 이름 · 로그인 · 범위 · 화면 언어 · 다국어 (브라우저는 TC Run 에서 고름)</div></div>
+    <div class="step in"><div class="n">STEP 1 · TC 작성 탭</div><div class="t">입력</div><div class="d">한 화면에 세 입력란, 하나 이상: <b>기획서 첨부</b>(여러 개 · PDF · 이미지 · TXT · MD · 내 TC CSV) · <b>기획서 링크</b>(여러 개 · 위키 · Confluence · Notion · Google Docs 등) · <b>역 TC</b>(사이트 URL — 지금 동작으로 TC) · 기획서 방식은 실제 사이트 URL 을 함께 넣으면 자동 실행 가능 · [권장] TC 묶음 이름 · 로그인 · 범위 · 화면 언어 · 다국어 (브라우저는 TC Run 에서 고름)</div></div>
     <div class="side"><b>로그인이 필요한 사이트</b><br>로그인 창에서 사람이 직접 로그인(ID/PW · SNS · 인증) → 로그인 상태를 암호화해 저장하고 이후 모든 단계에 사용<br><b>AI 설정</b> <b>사내 LLM 만</b>: 회사 서버의 Ollama + Gemma 등 (외부 AI 없음, 회사 기본 주소는 company.json)<br><b>같은 사이트를 다시 입력</b>하면 지난 설정으로 자동 채움</div>
   </div>
   <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>

@@ -574,20 +574,89 @@ function dashboardOf(setId) {
   };
 }
 
+/** 기획서 파일 · 링크 여러 개 → 하나씩 TC 작성(파일 TC 는 그대로 가져옴) → 합친 문서 (없으면 null) */
+async function buildDoc({ files, links, url, llm, result }) {
+  const docs = [];
+  for (const f of files) {
+    try {
+      if (looksLikeTcFile(f)) {
+        // 사용자 TC 파일(CSV · TSV): AI 로 새로 쓰지 않고 그대로 가져온다 → 화면과 짝지어 '내 TC 대비 자동화 현황'
+        const d = importTcFile(f);
+        log(`[TC 가져오기] ${f.name}: TC ${d.testCases.length}건 · 섹션 ${d.features.length}개`);
+        docs.push({ name: f.name, doc: d });
+      } else {
+        setPhase(`기획서 읽고 TC 작성 중 (${f.name})`);
+        log(`[기획서] ${f.name} 분석 중 (${llm.label} · ${llm.model})...`);
+        const d = await generateDocTestCases(f, { url, llm, onProgress: (m) => log(`[기획서] ${f.name}: ${m}`) });
+        log(`[기획서] ${f.name}: TC ${d.testCases.length}건 작성 완료`);
+        docs.push({ name: f.name, doc: d });
+      }
+    } catch (e) {
+      result.errors.push(`${f.name} 읽기 실패: ${e.message}`);
+      log(`[기획서] ${f.name} 실패: ${e.message}`);
+    }
+    checkStop();
+  }
+  for (const link of links) {
+    // 기획서 링크: 브라우저로 열어 화면 구간 캡처 + 글자 → 사내 LLM 이 TC 작성 (그 사이트에 저장된 로그인이 있으면 사용)
+    setPhase(`기획서 링크 읽고 TC 작성 중 (${new URL(link).host})`);
+    log(`[기획서 링크] ${link} 읽는 중 (${llm.label} · ${llm.model})...`);
+    let linkAuth = null;
+    try {
+      if (authInfo(link).saved) {
+        linkAuth = openAuth(link);
+        log(`[기획서 링크] ${new URL(link).host} 에 저장된 로그인으로 엽니다.`);
+      }
+      const d = await generateLinkTestCases(link, { url, llm, storageState: linkAuth && linkAuth.path, onProgress: (m) => log(`[기획서 링크] ${m}`) });
+      log(`[기획서 링크] TC ${d.testCases.length}건 작성 완료`);
+      docs.push({ name: d.documentTitle || new URL(link).host, doc: d });
+    } catch (e) {
+      result.errors.push(`기획서 링크 읽기 실패 (${link}): ${e.message}`);
+      log(`[기획서 링크] 실패: ${e.message}`);
+    } finally {
+      if (linkAuth) linkAuth.cleanup();
+    }
+    checkStop();
+  }
+  return mergeDocs(docs);
+}
+
+/** 문서 여러 개의 TC 를 하나로. 하나면 그대로. TC id 는 겹치지 않게 D1- · D2- 를 붙이고 근거에 문서 이름을 남긴다 */
+function mergeDocs(docs) {
+  if (!docs.length) return null;
+  if (docs.length === 1) return docs[0].doc;
+  const testCases = [];
+  const features = [];
+  const openQuestions = [];
+  docs.forEach(({ name, doc }, i) => {
+    (doc.testCases || []).forEach((tc, k) => testCases.push({ ...tc, id: `D${i + 1}-${tc.id || k + 1}`, source: tc.source && String(tc.source).includes(name) ? tc.source : [name, tc.source].filter(Boolean).join(' · ') }));
+    for (const f of doc.features || []) if (!features.includes(f)) features.push(f);
+    for (const q of doc.openQuestions || []) openQuestions.push(`[${name}] ${q}`);
+  });
+  return {
+    documentTitle: docs.map((d) => d.doc.documentTitle || d.name).join(' + '),
+    features, testCases, openQuestions,
+    imported: docs.every((d) => d.doc.imported),
+    sources: docs.map((d) => ({ name: d.name, count: (d.doc.testCases || []).length })),
+  };
+}
+
 /** TC 작성 결과를 TC 묶음으로 저장 */
 async function saveTcSet(config, result, { generated, plan, mappings, aiMappings }) {
   setPhase('TC 묶음 저장 중');
   const url = config.target.url;
-  const file = config.spec.file;
-  const link = config.spec.link || null;
-  const source = { type: file || link ? (url ? 'url+doc' : 'doc') : 'url', url: url || null, fileName: file ? file.name : null, link, mode: config.mode };
+  const files = config.spec.files || [];
+  const links = config.spec.links || [];
+  const fileName = files.map((f) => f.name).join(', ') || null;
+  const link = links.join(', ') || null;
+  const source = { type: files.length || links.length ? (url ? 'url+doc' : 'doc') : 'url', url: url || null, fileName, link, mode: config.mode };
   let casesHtml = null;
   try {
     if (plan || result.doc) casesHtml = buildCasesHtml({ plan, result });
   } catch (e) {
     log(`[경고] TC 보기 화면을 만들지 못했습니다: ${e.message}`);
   }
-  const docName = file ? file.name : link ? (result.doc && result.doc.documentTitle) || new URL(link).host : '';
+  const docName = files.length || links.length ? (result.doc && result.doc.documentTitle) || fileName || link : '';
   const fallbackName = url ? `${new URL(url).host}${docName ? ` + ${docName}` : ''}` : docName || result.id;
   const meta = await tcSets.create({
     id: result.id, name: config.name || fallbackName, source, config: storableConfig(config), appVersion: VERSION,
@@ -609,8 +678,9 @@ async function runJob(config) {
   const task = config.task || 'run';
   // TC Run: 저장된 TC 묶음 (분석 · TC 작성 없이 그 테스트 코드에서 고른 것만 실행)
   const fromSet = task === 'runSet' ? tcSets.get(config.tcSetId) : null;
-  const file = config.spec.file;
-  const specLink = config.spec.link || '';
+  const files = config.spec.files || [];
+  const file = files[0] || null;
+  const specLinks = config.spec.links || [];
   const browsers = config.runtime.browsers;
   const clickAll = config.safety.clickAll;
   const id = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -638,8 +708,8 @@ async function runJob(config) {
 
   const result = {
     id, url, scope, mode, browsers, runDir,
-    fileName: file ? file.name : null,
-    specLink: config.spec.link || null,
+    fileName: files.map((f) => f.name).join(', ') || null,
+    specLink: specLinks.join(', ') || null,
     startedAt: Date.now(),
     doc: null, ai: null, tests: null, reportUrl: null, errors: [],
     task, ...(fromSet ? { tcSet: { id: fromSet.id, name: fromSet.name } } : {}),
@@ -661,44 +731,9 @@ async function runJob(config) {
       const sc = tcSets.extra(fromSet.id, 'scenarios');
       if (sc) result.scenarios = sc;
       log(`[TC Run] TC 묶음 "${fromSet.name}" (${new Date(fromSet.createdAt).toLocaleString('ko-KR')} 작성)에서 고른 TC 를 실행합니다. 분석 · TC 작성은 하지 않습니다.`);
-    } else if (file && looksLikeTcFile(file)) {
-      // 사용자 TC 파일(CSV · TSV): AI 로 새로 쓰지 않고 그대로 가져온다 → 화면과 짝지어 '내 TC 대비 자동화 현황'
-      try {
-        result.doc = importTcFile(file);
-        log(`[TC 가져오기] ${file.name}: TC ${result.doc.testCases.length}건 · 섹션 ${result.doc.features.length}개`);
-      } catch (e) {
-        result.errors.push(`TC 파일 읽기 실패: ${e.message}`);
-        log(`[TC 가져오기] 실패: ${e.message}`);
-      }
-    } else if (file) {
-      setPhase('기획서 분석 및 TC 작성 중');
-      log(`[기획서] ${file.name} 분석 중 (${llm.label} · ${llm.model})...`);
-      try {
-        result.doc = await generateDocTestCases(file, { url, llm, onProgress: (m) => log(`[기획서] ${m}`) });
-        log(`[기획서] TC ${result.doc.testCases.length}건 작성 완료`);
-      } catch (e) {
-        result.errors.push(`기획서 분석 실패: ${e.message}`);
-        log(`[기획서] 실패: ${e.message}`);
-      }
-      checkStop();
-    } else if (specLink) {
-      // 기획서 링크: 브라우저로 열어 화면 구간 캡처 + 글자 → 사내 LLM 이 TC 작성 (그 사이트에 저장된 로그인이 있으면 사용)
-      setPhase('기획서 링크 읽고 TC 작성 중');
-      log(`[기획서 링크] ${specLink} 읽는 중 (${llm.label} · ${llm.model})...`);
-      let linkAuth = null;
-      try {
-        if (authInfo(specLink).saved) {
-          linkAuth = openAuth(specLink);
-          log(`[기획서 링크] ${new URL(specLink).host} 에 저장된 로그인으로 엽니다.`);
-        }
-        result.doc = await generateLinkTestCases(specLink, { url, llm, storageState: linkAuth && linkAuth.path, onProgress: (m) => log(`[기획서 링크] ${m}`) });
-        log(`[기획서 링크] TC ${result.doc.testCases.length}건 작성 완료`);
-      } catch (e) {
-        result.errors.push(`기획서 링크 읽기 실패: ${e.message}`);
-        log(`[기획서 링크] 실패: ${e.message}`);
-      } finally {
-        if (linkAuth) linkAuth.cleanup();
-      }
+    } else if (files.length || specLinks.length) {
+      // 기획서 파일 · 링크 여러 개: 하나씩 읽어 TC 를 쓰고 합친다 (TC 마다 어느 문서에서 나왔는지 남김)
+      result.doc = await buildDoc({ files, links: specLinks, url, llm, result });
       checkStop();
     }
 
@@ -969,14 +1004,14 @@ function sendFile(res, baseDir, relPath) {
   fs.createReadStream(filePath).pipe(res);
 }
 
-function readJson(req, limit = 60 * 1024 * 1024) {
+function readJson(req, limit = 220 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on('data', (c) => {
       size += c.length;
       if (size > limit) {
-        reject(new Error('파일이 너무 큽니다 (최대 40MB).'));
+        reject(new Error('첨부 파일이 너무 큽니다 (파일당 40MB · 모두 합쳐 150MB 까지).'));
         req.destroy();
       } else chunks.push(c);
     });
@@ -1291,26 +1326,28 @@ const server = http.createServer(async (req, res) => {
         config.target.url = set.source.url;
         config.scope = { ...config.scope, ...(saved.scope || {}) };
         config.mode = 'basic';
-        config.spec = { file: null, link: '' };
+        config.spec = { file: null, files: [], link: '', links: [] };
       }
       const url = config.target.url;
       const { mode } = config;
-      const file = config.spec.file;
+      const files = config.spec.files || [];
+      const file = files[0] || null;
       if (mode === 'ai' && !url) return json(res, 400, { error: 'AI 테스트는 URL이 필요합니다.' });
       // 사용자 TC 파일(CSV)은 AI 없이도 규칙 매칭으로 실행할 수 있다
-      const specLink = config.spec.link || '';
-      if (specLink) {
+      const specLinks = config.spec.links || [];
+      for (const l of specLinks) {
         try {
-          if (!/^https?:$/.test(new URL(specLink).protocol)) throw new Error();
+          if (!/^https?:$/.test(new URL(l).protocol)) throw new Error();
         } catch {
-          return json(res, 400, { error: '기획서 링크가 올바른 주소가 아닙니다. (예: https://wiki.example.com/page)' });
+          return json(res, 400, { error: `기획서 링크가 올바른 주소가 아닙니다: ${l} (예: https://wiki.example.com/page)` });
         }
       }
-      if ((mode === 'ai' || specLink || (file && !looksLikeTcFile(file))) && !currentLlm().ready) {
+      const needsLlm = mode === 'ai' || specLinks.length > 0 || files.some((f) => !looksLikeTcFile(f));
+      if (needsLlm && !currentLlm().ready) {
         return json(res, 400, { error: currentLlm().local ? `${currentLlm().label} 서버 주소가 필요합니다. 상단 'AI 설정'에서 입력해주세요.` : `${currentLlm().label} API Key가 필요합니다. 상단 'AI 설정'에서 입력해주세요.` });
       }
       // 사내 LLM 이 필요한 실행이면 시작 전에 연결부터 확인 (분석을 다 하고 나서 실패하지 않도록)
-      if ((mode === 'ai' || specLink || (file && !looksLikeTcFile(file))) && currentLlm().local) {
+      if (needsLlm && currentLlm().local) {
         const llm = currentLlm();
         const check = await checkLocal({ baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model });
         if (!check.ok) {
@@ -1320,7 +1357,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 400, { error: how });
         }
       }
-      if (!url && !file && !specLink) return json(res, 400, { error: 'URL · 기획서 문서 · 기획서 링크 중 하나를 넣어주세요.' });
+      if (!url && !files.length && !specLinks.length) return json(res, 400, { error: '기획서 첨부 · 기획서 링크 · 역 TC(사이트 URL) 중 하나 이상을 넣어주세요.' });
       const missing = secretRefsOf(config).filter((ref) => secrets.readSecret(ref) === null);
       if (missing.length) return json(res, 400, { error: `저장된 비밀값을 찾을 수 없습니다 (${missing.join(', ')}). 다시 입력해주세요.` });
       if (url) {

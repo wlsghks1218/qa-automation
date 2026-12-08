@@ -74,7 +74,12 @@ function normalizeRunConfig(body = {}) {
       .map(obj)
       .map((a) => ({ role: str(a.role), method: a.method === 'credentials' ? 'credentials' : 'manual', secretRef: ref(a.secretRef) }))
       .filter((a) => a.role),
-    spec: { file: spec.file || b.file || null, link: str(spec.link) },
+    spec: (() => {
+      // 기획서 파일 · 링크는 여러 개 (예전 구조 file · link 하나도 받음)
+      const files = [...(Array.isArray(spec.files) ? spec.files : []), ...(spec.file || b.file ? [spec.file || b.file] : [])].filter((f) => f && typeof f === 'object' && f.data);
+      const links = [...new Set([...strList(spec.links), ...(str(spec.link) ? [str(spec.link)] : [])])];
+      return { file: files[0] || null, files, link: links[0] || '', links };
+    })(),
     figma: section(b.figma, (f) => ({ fileUrl: str(f.fileUrl), secretRef: ref(f.secretRef) })),
     api: section(b.api, (a) => ({ specUrlOrFile: str(a.specUrlOrFile), baseUrl: str(a.baseUrl), auth: ref(a.auth) })),
     jira: section(b.jira, (j) => ({
@@ -96,7 +101,7 @@ function normalizeRunConfig(body = {}) {
 /** 저장 · 기록용 사본: 기획서 파일 내용은 빼고 이름만 남긴다 (비밀값은 원래 ref 만 있음) */
 function storableConfig(config) {
   const file = config.spec && config.spec.file;
-  return { ...config, spec: { ...config.spec, file: file ? { name: file.name || null } : null } };
+  return { ...config, spec: { ...config.spec, file: file ? { name: file.name || null } : null, files: (config.spec.files || []).map((f) => ({ name: f.name || null })) } };
 }
 
 /** 설정에 들어 있는 모든 비밀값 id */
