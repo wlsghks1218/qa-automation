@@ -53,7 +53,7 @@ const baselines = createBaselineStore(path.join(USER_DIR, 'baselines'));
 // 비밀값(암호화) · 사이트별 마지막 실행 설정
 const secrets = createSecretStore(path.join(USER_DIR, 'secrets'));
 const projects = createProjectStore(path.join(USER_DIR, 'projects'));
-// TC 묶음: 'TC 작성'에서 만들고 'TC 보기' · 'TC Run' · 'Dashboard' 에서 쓴다
+// TC: 'TC 작성'에서 만들고 'TC 보기' · 'TC Run' · 'Dashboard' 에서 쓴다
 const tcSets = require('./tc-sets').createTcSetStore({ dir: path.join(USER_DIR, 'tcsets'), playwrightCli: PLAYWRIGHT_CLI, playwrightConfig: PLAYWRIGHT_CONFIG, workspace: WORKSPACE });
 // 시나리오(사용자 흐름) JSON: 사이트(host)별 폴더. QA_SCENARIO_DIR 이 있으면 그 폴더만 사용 (자가 검증용)
 const SCENARIOS_ROOT = path.join(USER_DIR, 'scenarios');
@@ -514,12 +514,12 @@ function attachScenarioResults(sc, tests) {
   };
 }
 
-// ── Dashboard: TC 묶음별 실행 결과 모으기 ────────────────────
+// ── Dashboard: TC별 실행 결과 모으기 ────────────────────
 const RUN_SEVERITY = ['passed', 'skipped', 'flaky', 'failed'];
 const caseKey = (group, title) => `${group} › ${title}`;
 let runIndexCache = { at: 0, dir: '', runs: [] };
 
-/** 결과 폴더에서 TC 묶음으로 실행한 기록(summary.json)을 모은다 (10초 캐시) */
+/** 결과 폴더에서 TC 로 실행한 기록(summary.json)을 모은다 (10초 캐시) */
 function setRunIndex() {
   if (runIndexCache.dir === settings.resultsDir && Date.now() - runIndexCache.at < 10000) return runIndexCache.runs;
   const runs = [];
@@ -563,7 +563,7 @@ function dashboardOf(setId) {
   const set = setId && tcSets.get(setId);
   if (!set) return { set: null, runs: [], cases: [] };
   const runs = setRunIndex().filter((r) => r.setId === set.id).slice(-30);
-  const cases = set.tests.map((t) => {
+  const cases = [...set.tests, ...tcSets.docTests(set.id)].map((t) => {
     const k = caseKey(t.group, t.title);
     return { key: t.key, group: t.group, title: t.title, results: runs.map((r) => r.statuses[k] || null) };
   });
@@ -572,6 +572,101 @@ function dashboardOf(setId) {
     runs: runs.map(({ statuses, ...r }) => r),
     cases,
   };
+}
+
+/** 주소의 origin 을 바꾼다: 역 TC 를 다른 환경(dev → staging 등)에서 돌릴 때. 테스트 코드 안의 주소 · 주소 정규식을 함께 바꿈 */
+function rewriteOrigin(dir, from, to) {
+  // 생성기와 같은 방식으로 정규식 이스케이프 ('/' 포함) — 테스트 코드의 주소 정규식이 그대로 바뀌도록
+  const { escapeRegex: escRe } = require('../scripts/lib/codegen');
+  const inJs = (x) => JSON.stringify(x).slice(1, -1);
+  const pairs = [[from, to], [inJs(escRe(from)), inJs(escRe(to))]];
+  const walk = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (/\.(spec\.ts|json)$/.test(e.name)) {
+        let s = fs.readFileSync(p, 'utf-8');
+        for (const [a, b] of pairs) s = s.split(a).join(b);
+        fs.writeFileSync(p, s, 'utf-8');
+      }
+    }
+  };
+  walk(dir);
+}
+
+/**
+ * TC Run 준비: 묶음의 역 TC 코드를 복사(테스트할 URL 이 다른 주소면 주소를 바꿔서)하고,
+ * 고른 기획서 TC 는 테스트할 URL 화면과 짝지어 실행 코드를 만든다. 화면 분석 · 짝짓기 결과는 주소별로 묶음에 저장해 다음에 재사용.
+ */
+async function prepareSetRun({ set, runUrl, keys, doc, llm, loginEnv, config }) {
+  tcSets.materialize(set.id, GENERATED_DIR);
+  const all = !keys.length;
+  const harness = all ? set.tests : set.tests.filter((t) => keys.includes(t.key));
+  const docIds = doc ? (all ? doc.testCases.map((tc) => tc.id) : keys.filter((k) => k.startsWith('doc:')).map((k) => k.slice(4))) : [];
+  const runOrigin = new URL(runUrl).origin;
+  const srcOrigin = set.source.url ? new URL(set.source.url).origin : null;
+  if (harness.length && srcOrigin && srcOrigin !== runOrigin) {
+    rewriteOrigin(GENERATED_DIR, srcOrigin, runOrigin);
+    log(`[TC Run] 역 TC 를 ${srcOrigin} 대신 ${runOrigin} 에서 실행합니다.`);
+  }
+  let mappings = null;
+  const listed = [...harness.map((t) => t.key)];
+  if (docIds.length) {
+    const host = new URL(runUrl).host;
+    // 1) 테스트할 URL 화면 분석 (묶음을 같은 주소로 작성했으면 그 분석, 전에 이 주소로 실행했으면 저장된 분석)
+    let analysis = tcSets.extra(set.id, `analysis@${host}`);
+    const ownAnalysis = path.join(GENERATED_DIR, 'analysis.json');
+    if (!analysis && srcOrigin === runOrigin && fs.existsSync(ownAnalysis)) analysis = JSON.parse(fs.readFileSync(ownAnalysis, 'utf-8'));
+    if (!analysis) {
+      setPhase('테스트할 URL 화면 분석 중 (기획서 TC 와 짝짓기 위해)');
+      log(`[TC Run] 기획서 TC 를 짝지을 화면을 분석합니다: ${runUrl} (처음 한 번, 이후 이 주소는 재사용)`);
+      const tmp = fs.mkdtempSync(path.join(require('os').tmpdir(), 'qa-kc-analysis-'));
+      try {
+        const code = await runNode([GENERATOR, runUrl, `--scope=${(config.scope && config.scope.mode) === 'single' ? 'single' : 'all'}`], { QA_OUTPUT_DIR: tmp, QA_CACHE_DIR: path.join(USER_DIR, 'cache'), ...loginEnv });
+        checkStop();
+        if (code !== 0) throw new Error('테스트할 URL 화면 분석에 실패했습니다. 로그를 확인해주세요.');
+        analysis = JSON.parse(fs.readFileSync(path.join(tmp, 'analysis.json'), 'utf-8'));
+      } finally {
+        fs.rmSync(tmp, { recursive: true, force: true });
+      }
+      tcSets.saveExtra(set.id, `analysis@${host}`, analysis);
+    }
+    if (!fs.existsSync(ownAnalysis)) fs.writeFileSync(ownAnalysis, JSON.stringify(analysis), 'utf-8');
+    // 2) 기획서 TC ↔ 화면 요소 짝짓기 (주소별로 저장)
+    mappings = tcSets.extra(set.id, `doc-mappings@${host}`);
+    if (!mappings) {
+      setPhase('기획서 TC 를 화면과 짝짓는 중');
+      mappings = await mapDocToFeatures(doc, analysis, llm, (done, total) => log(`[매핑] ${done}/${total}건`));
+      tcSets.saveExtra(set.id, `doc-mappings@${host}`, mappings);
+    }
+    const c = (st) => mappings.filter((m) => m.status === st).length;
+    log(`[매핑] ${host}: 자동 실행 ${c('automated')}건 · 화면에서 못 찾음 ${c('not_found')}건 · 수동 확인 ${c('manual')}건`);
+    writeDocSpecs({ doc, mappings, analysis, outDir: path.join(GENERATED_DIR, 'doc') });
+    // 3) 고른 기획서 TC 의 테스트 이름 찾기
+    const want = new Set(docIds);
+    const docKeys = (await tcSets.listTests()).filter((t) => t.file.startsWith('doc/') && want.has(t.title.split(' ')[0])).map((t) => t.key);
+    listed.push(...docKeys);
+  }
+  if (!listed.length) throw new Error('실행할 수 있는 TC 가 없습니다 (고른 기획서 TC 가 이 화면에서 짝지어지지 않았을 수 있습니다 — 결과의 매핑 상태를 확인하세요).');
+  return { listFile: tcSets.writeTestList(GENERATED_DIR, listed), count: listed.length, mappings };
+}
+
+/**
+ * 기획서를 몇 쪽씩 읽을지: GPU 없이 CPU 로만 도는 이 PC 의 Ollama 면 2쪽씩 (진행이 자주 보이고 메모리를 덜 써서 멈추지 않게), 아니면 6쪽씩.
+ * settings.llmPagesPerBatch 로 직접 정할 수도 있다.
+ */
+async function llmForDocs(llm) {
+  if (settings.llmPagesPerBatch) return { ...llm, pagesPerBatch: settings.llmPagesPerBatch };
+  let cpuOnly = false;
+  try {
+    const u = new URL(llm.baseUrl);
+    if (/^(127\.0\.0\.1|localhost)$/.test(u.hostname)) {
+      // 이 PC 에 NVIDIA GPU 가 없으면 CPU 로 돈다
+      cpuOnly = require('child_process').spawnSync('nvidia-smi', ['-L'], { windowsHide: true, timeout: 5000 }).status !== 0;
+    }
+  } catch {}
+  if (cpuOnly) log('[기획서] 이 PC 의 사내 LLM 이 GPU 없이 CPU 로 돌아 2쪽씩 읽습니다 (GPU 서버면 6쪽씩 · 훨씬 빠름).');
+  return { ...llm, pagesPerBatch: cpuOnly ? 2 : 6 };
 }
 
 /** 기획서 파일 · 링크 여러 개 → 하나씩 TC 작성(파일 TC 는 그대로 가져옴) → 합친 문서 (없으면 null) */
@@ -587,7 +682,7 @@ async function buildDoc({ files, links, url, llm, result }) {
       } else {
         setPhase(`기획서 읽고 TC 작성 중 (${f.name})`);
         log(`[기획서] ${f.name} 분석 중 (${llm.label} · ${llm.model})...`);
-        const d = await generateDocTestCases(f, { url, llm, onProgress: (m) => log(`[기획서] ${f.name}: ${m}`) });
+        const d = await generateDocTestCases(f, { url, llm: await llmForDocs(llm), onProgress: (m) => log(`[기획서] ${f.name}: ${m}`), onPages: (done, total) => setProgress({ stage: 'doc', done, total, label: f.name }) });
         log(`[기획서] ${f.name}: TC ${d.testCases.length}건 작성 완료`);
         docs.push({ name: f.name, doc: d });
       }
@@ -607,7 +702,7 @@ async function buildDoc({ files, links, url, llm, result }) {
         linkAuth = openAuth(link);
         log(`[기획서 링크] ${new URL(link).host} 에 저장된 로그인으로 엽니다.`);
       }
-      const d = await generateLinkTestCases(link, { url, llm, storageState: linkAuth && linkAuth.path, onProgress: (m) => log(`[기획서 링크] ${m}`) });
+      const d = await generateLinkTestCases(link, { url, llm: await llmForDocs(llm), storageState: linkAuth && linkAuth.path, onProgress: (m) => log(`[기획서 링크] ${m}`), onPages: (done, total) => setProgress({ stage: 'doc', done, total, label: new URL(link).host }) });
       log(`[기획서 링크] TC ${d.testCases.length}건 작성 완료`);
       docs.push({ name: d.documentTitle || new URL(link).host, doc: d });
     } catch (e) {
@@ -641,9 +736,9 @@ function mergeDocs(docs) {
   };
 }
 
-/** TC 작성 결과를 TC 묶음으로 저장 */
+/** TC 작성 결과를 TC 로 저장 */
 async function saveTcSet(config, result, { generated, plan, mappings, aiMappings }) {
-  setPhase('TC 묶음 저장 중');
+  setPhase('TC 저장 중');
   const url = config.target.url;
   const files = config.spec.files || [];
   const links = config.spec.links || [];
@@ -666,8 +761,16 @@ async function saveTcSet(config, result, { generated, plan, mappings, aiMappings
   // TC 보기 화면(cases.html)이 페이지 캡처를 상대 경로로 부른다
   const screens = path.join(GENERATED_DIR, 'screens');
   if (generated && fs.existsSync(screens)) fs.cpSync(screens, path.join(tcSets.dir, meta.id, 'screens'), { recursive: true });
+  // 작성할 때 사이트 URL 이 있어 기획서 TC 를 이미 짝지었으면, 그 주소의 분석 · 짝짓기로 저장 (TC Run 에서 같은 주소면 재사용)
+  if (url && mappings) {
+    const host = new URL(url).host;
+    tcSets.saveExtra(meta.id, `doc-mappings@${host}`, mappings);
+    const an = path.join(GENERATED_DIR, 'analysis.json');
+    if (fs.existsSync(an)) tcSets.saveExtra(meta.id, `analysis@${host}`, JSON.parse(fs.readFileSync(an, 'utf-8')));
+  }
+  meta.counts.doc = tcSets.docTests(meta.id).length;
   result.tcSet = { id: meta.id, name: meta.name, counts: meta.counts };
-  log(`[TC 작성] TC 묶음 "${meta.name}" 저장: 자동 실행 가능 ${meta.counts.runnable}건${meta.counts.doc ? ` · 기획서 TC ${meta.counts.doc}건` : ''}. 'TC 보기'에서 확인하고 'TC Run'에서 골라 실행하세요.`);
+  log(`[TC 작성] TC "${meta.name}" 저장: 자동 실행 가능 ${meta.counts.runnable}건${meta.counts.doc ? ` · 기획서 TC ${meta.counts.doc}건` : ''}. 'TC 보기'에서 확인하고 'TC Run'에서 골라 실행하세요.`);
 }
 
 async function runJob(config) {
@@ -676,7 +779,7 @@ async function runJob(config) {
   const scope = config.scope.mode === 'single' ? 'single' : 'all';
   const { mode, useLogin, baselineRun } = config;
   const task = config.task || 'run';
-  // TC Run: 저장된 TC 묶음 (분석 · TC 작성 없이 그 테스트 코드에서 고른 것만 실행)
+  // TC Run: 저장된 TC (분석 · TC 작성 없이 그 테스트 코드에서 고른 것만 실행)
   const fromSet = task === 'runSet' ? tcSets.get(config.tcSetId) : null;
   const files = config.spec.files || [];
   const file = files[0] || null;
@@ -715,6 +818,7 @@ async function runJob(config) {
     task, ...(fromSet ? { tcSet: { id: fromSet.id, name: fromSet.name } } : {}),
   };
   const llm = currentLlm();
+  if (config.aiSkipped) log(`[사내 LLM] 서버에 연결할 수 없어 AI 기대 동작 TC 는 빼고, 사이트를 눌러 본 동작으로만 역 TC 를 만듭니다 (${config.aiSkipped}).`);
   let mappings = null;
   let plan = null; // 생성기 케이스 목록 (cases.json)
   const loginEnv = {};
@@ -730,7 +834,7 @@ async function runJob(config) {
       aiMappings = tcSets.extra(fromSet.id, 'ai-mappings');
       const sc = tcSets.extra(fromSet.id, 'scenarios');
       if (sc) result.scenarios = sc;
-      log(`[TC Run] TC 묶음 "${fromSet.name}" (${new Date(fromSet.createdAt).toLocaleString('ko-KR')} 작성)에서 고른 TC 를 실행합니다. 분석 · TC 작성은 하지 않습니다.`);
+      log(`[TC Run] TC "${fromSet.name}" (${new Date(fromSet.createdAt).toLocaleString('ko-KR')} 작성)에서 고른 TC 를 실행합니다. 분석 · TC 작성은 하지 않습니다.`);
     } else if (files.length || specLinks.length) {
       // 기획서 파일 · 링크 여러 개: 하나씩 읽어 TC 를 쓰고 합친다 (TC 마다 어느 문서에서 나왔는지 남김)
       result.doc = await buildDoc({ files, links: specLinks, url, llm, result });
@@ -762,9 +866,10 @@ async function runJob(config) {
       if (baselineRun && !useBaseline) log('[기준] 승인된 기준이 없거나(기획서 · AI 테스트는 제외) 사용할 수 없어 새로 분석합니다.');
       let selection = null;
       if (fromSet) {
-        setPhase('TC 묶음 준비 중');
-        selection = tcSets.materialize(fromSet.id, GENERATED_DIR, config.tests);
-        log(`[TC Run] ${selection.count} / ${fromSet.tests.length}건 실행`);
+        setPhase('TC 준비 중');
+        selection = await prepareSetRun({ set: fromSet, runUrl: url, keys: config.tests || [], doc: result.doc, llm, loginEnv, config });
+        mappings = selection.mappings || mappings;
+        log(`[TC Run] ${selection.count}건 실행 (${url})`);
         result.selected = selection.count;
       } else if (useBaseline) {
         setPhase('승인된 기준으로 테스트 준비 중');
@@ -924,10 +1029,10 @@ async function runJob(config) {
       result.reportUrl = `/results/${id}/report/index.html`;
       }
     }
-    // TC 작성: 실행하지 않고 TC 묶음으로 저장 ('TC 보기'에서 보고 'TC Run'에서 골라 실행)
+    // TC 작성: 실행하지 않고 TC 로 저장 ('TC 보기'에서 보고 'TC Run'에서 골라 실행)
     // 만든 것이 없으면(기획서 읽기 실패 · URL 없음) 빈 묶음을 남기지 않는다
     if (task === 'generate' && (url || (result.doc && (result.doc.testCases || []).length))) await saveTcSet(config, result, { generated: !!url, plan, mappings, aiMappings });
-    else if (task === 'generate') log('[TC 작성] 만든 TC 가 없어 TC 묶음을 저장하지 않았습니다.');
+    else if (task === 'generate') log('[TC 작성] 만든 TC 가 없어 TC 를 저장하지 않았습니다.');
   } catch (e) {
     result.errors.push(e.message);
     if (state.stopRequested) result.stopped = true;
@@ -1130,21 +1235,21 @@ const server = http.createServer(async (req, res) => {
     }
     if (req.method === 'GET' && pathname === '/') return sendFile(res, PUBLIC_DIR, 'index.html');
     if (req.method === 'GET' && pathname.startsWith('/static/')) return sendFile(res, PUBLIC_DIR, pathname.slice(8));
-    // TC 묶음: 목록 · 상세(실행 가능한 TC 목록) · 이름 바꾸기 · 삭제 · TC 보기 화면
+    // TC: 목록 · 상세(실행 가능한 TC 목록) · 이름 바꾸기 · 삭제 · TC 보기 화면
     if (req.method === 'GET' && pathname === '/api/tcsets') return json(res, 200, { sets: tcSets.list() });
     if (pathname.startsWith('/api/tcsets/')) {
       const [sid, action] = pathname.slice('/api/tcsets/'.length).split('/');
       const set = tcSets.get(sid);
-      if (!set) return json(res, 404, { error: 'TC 묶음을 찾을 수 없습니다.' });
+      if (!set) return json(res, 404, { error: 'TC 를 찾을 수 없습니다.' });
       if (req.method === 'GET' && !action) {
         const { dir, ...meta } = set;
-        return json(res, 200, { ...meta, lastResults: lastResultsOf(set.id) });
+        return json(res, 200, { ...meta, docTests: tcSets.docTests(set.id), lastResults: lastResultsOf(set.id) });
       }
       if (req.method === 'POST' && action === 'rename') return json(res, 200, { name: tcSets.rename(sid, (await readJson(req)).name) });
       if (req.method === 'POST' && action === 'delete') {
         if (state.running) return json(res, 409, { error: '실행 중에는 삭제할 수 없습니다.' });
         tcSets.remove(sid);
-        log(`[TC 묶음] "${set.name}" 삭제`);
+        log(`[TC] "${set.name}" 삭제`);
         return json(res, 200, { ok: true });
       }
       return json(res, 404, { error: '알 수 없는 작업' });
@@ -1342,10 +1447,21 @@ const server = http.createServer(async (req, res) => {
       // TC Run: 묶음에 저장된 대상 주소 · 범위로 실행 (기획서 · AI 는 다시 쓰지 않음)
       if (config.task === 'runSet') {
         const set = config.tcSetId && tcSets.get(config.tcSetId);
-        if (!set) return json(res, 400, { error: 'TC 묶음을 찾을 수 없습니다. TC 보기에서 다시 골라주세요.' });
-        if (!set.source.url || !set.tests.length) return json(res, 400, { error: '이 TC 묶음에는 자동 실행할 테스트가 없습니다 (URL 없이 기획서로만 작성됨). URL 을 함께 넣어 다시 작성해주세요.' });
+        if (!set) return json(res, 400, { error: 'TC 를 찾을 수 없습니다. TC 보기에서 다시 골라주세요.' });
+        // 테스트할 URL: TC Run 에서 넣은 주소 → 없으면 역 TC 를 만든 주소
+        const runUrl = config.target.url || set.source.url;
+        if (!runUrl) return json(res, 400, { error: '테스트할 URL 을 넣어주세요 (이 TC 는 기획서로만 작성되어 기본 주소가 없습니다).' });
+        const hasDoc = tcSets.docTests(set.id).length > 0;
+        if (!set.tests.length && !hasDoc) return json(res, 400, { error: '이 TC 에는 실행할 TC 가 없습니다.' });
         const saved = set.config || {};
-        config.target.url = set.source.url;
+        config.target.url = runUrl;
+        // 기획서 TC 를 처음 보는 주소에서 돌리면 사내 LLM 으로 화면과 짝지어야 한다
+        const docPicked = config.tests.length ? config.tests.some((k) => k.startsWith('doc:')) : hasDoc;
+        try {
+          config.runNeedsLlm = docPicked && !tcSets.extra(set.id, `doc-mappings@${new URL(runUrl).host}`);
+        } catch {
+          return json(res, 400, { error: '테스트할 URL 형식이 올바르지 않습니다. (예: https://example.com)' });
+        }
         config.scope = { ...config.scope, ...(saved.scope || {}) };
         config.mode = 'basic';
         config.spec = { file: null, files: [], link: '', links: [] };
@@ -1364,7 +1480,7 @@ const server = http.createServer(async (req, res) => {
           return json(res, 400, { error: `기획서 링크가 올바른 주소가 아닙니다: ${l} (예: https://wiki.example.com/page)` });
         }
       }
-      const needsLlm = mode === 'ai' || specLinks.length > 0 || files.some((f) => !looksLikeTcFile(f));
+      const needsLlm = mode === 'ai' || specLinks.length > 0 || files.some((f) => !looksLikeTcFile(f)) || !!config.runNeedsLlm;
       if (needsLlm && !currentLlm().ready) {
         return json(res, 400, { error: currentLlm().local ? `${currentLlm().label} 서버 주소가 필요합니다. 상단 'AI 설정'에서 입력해주세요.` : `${currentLlm().label} API Key가 필요합니다. 상단 'AI 설정'에서 입력해주세요.` });
       }
@@ -1372,7 +1488,12 @@ const server = http.createServer(async (req, res) => {
       if (needsLlm && currentLlm().local) {
         const llm = currentLlm();
         const check = await checkLocal({ baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model });
-        if (!check.ok) {
+        // 역 TC 만 있으면 AI 없이도 만들 수 있다: 사내 LLM 이 안 되면 AI 기대 동작 TC 만 빼고 진행
+        const onlySite = mode === 'ai' && !specLinks.length && !files.some((f) => !looksLikeTcFile(f)) && !config.runNeedsLlm;
+        if (!check.ok && onlySite) {
+          config.mode = 'basic';
+          config.aiSkipped = check.message;
+        } else if (!check.ok) {
           const how = !check.models.length
             ? `사내 LLM 서버(${llm.baseUrl})에 연결할 수 없습니다. 상단 'AI 설정'에서 서버 주소를 확인하거나, 서버(Ollama)가 켜져 있는지 확인해주세요.`
             : `${check.message}. AI 설정의 모델 이름을 서버에 있는 것으로 바꿔주세요.`;

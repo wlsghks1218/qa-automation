@@ -62,11 +62,11 @@ function toParts(file) {
 }
 
 /** llm: { provider, apiKey, model } · onProgress(문구) */
-async function generateDocTestCases(file, { url, llm, onProgress = () => {} }) {
+async function generateDocTestCases(file, { url, llm, onProgress = () => {}, onPages = () => {} }) {
   const context = url ? `\n\n테스트 대상 URL: ${url}` : '';
   // 사내 LLM 은 PDF 를 직접 읽지 못해 페이지 그림으로 보낸다. 쪽수가 많으면 앞쪽만 보면 기능 화면을 놓치므로 묶음으로 전부 읽는다
   if (llm.local && (file.type || '').toLowerCase() === 'application/pdf') {
-    const batched = await pdfInBatches(file, { llm, context, onProgress });
+    const batched = await pdfInBatches(file, { llm, context, onProgress, onPages });
     if (batched) return batched;
   }
   const parsed = await generateJson({ ...llm, parts: [...toParts(file), { kind: 'text', text: PROMPT + context }], schema: SCHEMA });
@@ -93,7 +93,7 @@ const BATCH_PROMPT = `당신은 시니어 QA 엔지니어입니다. 지금 보�
 const normKey = (s) => String(s || '').toLowerCase().replace(/[\s·\-_/()[\]"'.,:]+/g, '');
 const hamming = (a, b) => [...a].reduce((n, c, i) => n + (c !== b[i] ? 1 : 0), 0);
 
-async function pdfInBatches(file, { llm, context, onProgress }) {
+async function pdfInBatches(file, { llm, context, onProgress, onPages }) {
   const { renderPdfPages } = require('./pdf-pages');
   const { pdfText } = require('./llm');
   const [text, shots] = await Promise.all([pdfText(file.data).catch(() => ''), renderPdfPages(file.data, { maxPages: MAX_PAGES, scale: 1.25 }).catch(() => ({ pages: [], total: 0 }))]);
@@ -111,8 +111,9 @@ async function pdfInBatches(file, { llm, context, onProgress }) {
     if ((pg.ink < 0.02 && words < 60) || (prev && pg.hash && hamming(pg.hash, prev.hash) <= 2)) skipped.push(pg.page);
     else kept.push(pg);
   }
-  onProgress(`PDF ${shots.total}쪽 중 ${kept.length}쪽을 ${BATCH_PAGES}쪽씩 읽습니다${skipped.length ? ` (빈 · 제목만 있는 · 같은 페이지 ${skipped.length}쪽 건너뜀)` : ''}`);
-  const doc = await readPagesInBatches({ name: file.name || 'document.pdf', total: shots.total, pages: kept, textOf, llm, context, onProgress });
+  const per = Math.max(1, Math.min(12, Number(llm.pagesPerBatch) || BATCH_PAGES));
+  onProgress(`PDF ${shots.total}쪽 중 ${kept.length}쪽을 ${per}쪽씩 읽습니다${skipped.length ? ` (빈 · 제목만 있는 · 같은 페이지 ${skipped.length}쪽 건너뜀)` : ''}`);
+  const doc = await readPagesInBatches({ name: file.name || 'document.pdf', total: shots.total, pages: kept, textOf, llm, context, onProgress, onPages });
   doc.pages = { total: shots.total, read: kept.length, skipped, dropped: doc.dropped };
   delete doc.dropped;
   return doc;
@@ -122,16 +123,20 @@ async function pdfInBatches(file, { llm, context, onProgress }) {
  * 페이지(그림 + 그 페이지 글자)를 BATCH_PAGES 개씩 사내 LLM 에 보여 주고 TC 를 모은다 (PDF · 기획서 링크 공용).
  * TC 마다 근거 페이지를 확인해 보여 주지 않은 페이지를 근거로 든 TC 는 버리고, 같은 TC 는 합친다.
  */
-async function readPagesInBatches({ name, total, pages: kept, textOf, llm, context, onProgress }) {
+async function readPagesInBatches({ name, total, pages: kept, textOf, llm, context, onProgress, onPages = () => {} }) {
+  const per = Math.max(1, Math.min(12, Number(llm.pagesPerBatch) || BATCH_PAGES));
+  let read = 0;
+  onPages(0, kept.length);
   let title = '';
   const features = [];
   const testCases = [];
   const openQuestions = [];
   const seenTc = new Set();
   let dropped = 0;
-  for (let i = 0; i < kept.length; i += BATCH_PAGES) {
-    const batch = kept.slice(i, i + BATCH_PAGES);
+  for (let i = 0; i < kept.length; i += per) {
+    const batch = kept.slice(i, i + per);
     const nums = batch.map((p) => p.page);
+    onProgress(`${nums.length > 1 ? `${nums[0]}~${nums[nums.length - 1]}` : nums[0]}쪽 읽는 중… (${read + batch.length}/${kept.length})`);
     const known = features.length ? `\n지금까지 찾은 기능(같은 기능이면 이 이름을 그대로 쓰세요): ${features.slice(0, 40).join(', ')}` : '';
     const parts = [
       { kind: 'text', text: `기획서 (${name}) 전체 ${total}쪽 중 ${nums.join(', ')}쪽${title ? ` · 문서: ${title}` : ''}${known}` },
@@ -157,7 +162,9 @@ async function readPagesInBatches({ name, total, pages: kept, textOf, llm, conte
       seenTc.add(key);
       testCases.push({ ...tc, steps: tc.steps || [], source: cited.length ? tc.source : `${nums[0]}~${nums[nums.length - 1]}쪽` });
     }
-    onProgress(`${nums[nums.length - 1]}/${total}쪽 읽음 · TC ${testCases.length}건${dropped ? ` (보지 않은 페이지를 근거로 든 TC ${dropped}건 제외)` : ''}`);
+    read += batch.length;
+    onPages(read, kept.length);
+    onProgress(`${read}/${kept.length}쪽 완료 · TC ${testCases.length}건${dropped ? ` (보지 않은 페이지를 근거로 든 TC ${dropped}건 제외)` : ''}`);
   }
   testCases.forEach((tc, k) => (tc.id = `TC-${String(k + 1).padStart(3, '0')}`));
   return { documentTitle: title || name, features, testCases, openQuestions, dropped };
@@ -226,10 +233,10 @@ async function readSpecLink(link, { storageState, onProgress = () => {} } = {}) 
 }
 
 /** 기획서 링크 → TC. storageState: 그 사이트에 저장된 로그인(있으면) */
-async function generateLinkTestCases(link, { url, llm, storageState, onProgress = () => {} }) {
+async function generateLinkTestCases(link, { url, llm, storageState, onProgress = () => {}, onPages = () => {} }) {
   const context = url ? `\n\n테스트 대상 URL: ${url}` : '';
   const read = await readSpecLink(link, { storageState, onProgress });
-  const doc = await readPagesInBatches({ name: read.title || link, total: read.total, pages: read.pages, textOf: read.textOf, llm, context, onProgress });
+  const doc = await readPagesInBatches({ name: read.title || link, total: read.total, pages: read.pages, textOf: read.textOf, llm, context, onProgress, onPages });
   doc.pages = { total: read.total, read: read.pages.length, skipped: [], dropped: doc.dropped };
   doc.sourceLink = link;
   delete doc.dropped;

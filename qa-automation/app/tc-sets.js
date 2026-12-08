@@ -1,4 +1,4 @@
-// TC 묶음(TC set): 'TC 작성'에서 만든 테스트 케이스 한 벌. 'TC 보기'에서 보고, 'TC Run'에서 골라 실행하고, 'Dashboard'에서 결과를 모은다.
+// TC(TC set): 'TC 작성'에서 만든 테스트 케이스 한 벌. 'TC 보기'에서 보고, 'TC Run'에서 골라 실행하고, 'Dashboard'에서 결과를 모은다.
 //
 // 폴더 하나 = 묶음 하나 (USER_DIR/tcsets/<id>/)
 //   set.json      이름 · 출처(URL · 기획서) · 만든 때 · 앱 버전 · 실행 가능한 테스트 목록(tests)
@@ -15,7 +15,7 @@ function createTcSetStore({ dir, playwrightCli, playwrightConfig, workspace }) {
   fs.mkdirSync(dir, { recursive: true });
   const setDir = (id) => {
     const safe = String(id || '').replace(/[^\w-]/g, '');
-    if (!safe) throw new Error('TC 묶음 id 가 없습니다.');
+    if (!safe) throw new Error('TC id 가 없습니다.');
     return path.join(dir, safe);
   };
   const readJson = (file, fallback = null) => {
@@ -64,8 +64,9 @@ function createTcSetStore({ dir, playwrightCli, playwrightConfig, workspace }) {
     fs.mkdirSync(d, { recursive: true });
     let tests = [];
     if (generatedDir && fs.existsSync(generatedDir)) {
-      tests = await listTests();
-      fs.cpSync(generatedDir, path.join(d, 'generated'), { recursive: true });
+      // 기획서 TC 의 실행 코드(doc/)는 넣지 않는다 — TC Run 에서 '테스트할 URL' 화면과 그때 짝지어 만든다 (짝지은 결과는 주소별로 저장해 재사용)
+      tests = (await listTests()).filter((t) => !t.file.startsWith('doc/'));
+      fs.cpSync(generatedDir, path.join(d, 'generated'), { recursive: true, filter: (src) => !/[\\/]doc([\\/]|$)/.test(path.relative(generatedDir, src).replace(/^/, '/')) });
     }
     const files = { doc: extras.doc, 'doc-mappings': extras.docMappings, ai: extras.ai, 'ai-mappings': extras.aiMappings, scenarios: extras.scenarios };
     for (const [f, v] of Object.entries(files)) if (v) fs.writeFileSync(path.join(d, `${f}.json`), JSON.stringify(v, null, 2), 'utf-8');
@@ -100,7 +101,7 @@ function createTcSetStore({ dir, playwrightCli, playwrightConfig, workspace }) {
   function rename(id, name) {
     const file = path.join(setDir(id), 'set.json');
     const meta = readJson(file);
-    if (!meta) throw new Error('TC 묶음을 찾을 수 없습니다.');
+    if (!meta) throw new Error('TC 를 찾을 수 없습니다.');
     meta.name = String(name || '').trim().slice(0, 100) || meta.name;
     fs.writeFileSync(file, JSON.stringify(meta, null, 2), 'utf-8');
     return meta.name;
@@ -111,23 +112,39 @@ function createTcSetStore({ dir, playwrightCli, playwrightConfig, workspace }) {
   }
 
   /** 실행 준비: 묶음의 테스트 코드를 작업 폴더로 복사하고, 고른 테스트 목록 파일을 만든다 (keys 가 없으면 전부) */
-  function materialize(id, targetDir, keys) {
+  /** 실행 준비: 묶음의 테스트 코드를 작업 폴더로 복사 (기획서만 있는 묶음은 빈 폴더) */
+  function materialize(id, targetDir) {
     const set = get(id);
-    if (!set) throw new Error('TC 묶음을 찾을 수 없습니다.');
+    if (!set) throw new Error('TC 를 찾을 수 없습니다.');
     const src = path.join(set.dir, 'generated');
-    if (!fs.existsSync(src)) throw new Error('이 TC 묶음에는 자동 실행할 테스트가 없습니다 (기획서만 있고 URL 이 없음).');
     fs.rmSync(targetDir, { recursive: true, force: true });
-    fs.cpSync(src, targetDir, { recursive: true });
-    const wanted = keys && keys.length ? set.tests.filter((t) => keys.includes(t.key)) : set.tests;
-    if (!wanted.length) throw new Error('실행할 TC 를 하나 이상 골라주세요.');
+    if (fs.existsSync(src)) fs.cpSync(src, targetDir, { recursive: true });
+    else fs.mkdirSync(targetDir, { recursive: true });
+    return set;
+  }
+
+  /** 고른 테스트 목록 파일 (--test-list) */
+  function writeTestList(targetDir, keys) {
     const listFile = path.join(targetDir, '.selected-tests.txt');
-    fs.writeFileSync(listFile, wanted.map((t) => t.key).join('\n') + '\n', 'utf-8');
-    return { set, listFile, count: wanted.length };
+    fs.writeFileSync(listFile, keys.join('\n') + '\n', 'utf-8');
+    return listFile;
+  }
+
+  /** 묶음에 결과를 보관 (테스트할 주소별 분석 · 짝짓기 결과 등) */
+  function saveExtra(id, name, value) {
+    fs.writeFileSync(path.join(setDir(id), `${name}.json`), JSON.stringify(value, null, 2), 'utf-8');
+  }
+
+  /** 기획서 TC 를 TC Run 에서 고를 수 있는 목록으로 (실행 결과 그룹 이름과 같게: [기획서] 문서 제목 › "TC-id 제목") */
+  function docTests(id) {
+    const doc = extra(id, 'doc');
+    if (!doc || !doc.testCases) return [];
+    return doc.testCases.map((tc) => ({ key: `doc:${tc.id}`, doc: true, group: `[기획서] ${doc.documentTitle}`, title: `${tc.id} ${tc.title}` }));
   }
 
   const extra = (id, name) => readJson(path.join(setDir(id), `${name}.json`));
 
-  return { dir, create, get, list, rename, remove, materialize, extra, listTests };
+  return { dir, create, get, list, rename, remove, materialize, writeTestList, saveExtra, docTests, extra, listTests };
 }
 
 module.exports = { createTcSetStore };
