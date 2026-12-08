@@ -1,85 +1,49 @@
-// LLM 공급자 공통 인터페이스: 파일(PDF/이미지) + 텍스트 → JSON 스키마에 맞는 결과
-const { GoogleGenAI } = require('@google/genai');
-const Anthropic = require('@anthropic-ai/sdk').default;
+// 사내 LLM 호출: 파일(PDF/이미지) + 텍스트 → JSON 스키마에 맞는 결과
+// 외부 AI(Gemini · Claude · ChatGPT)는 쓰지 않는다 — 기획서 · 화면 캡처는 회사 서버(Ollama 등)로만 간다.
+// 'openai' 패키지는 Ollama 가 지원하는 대화 형식(OpenAI 호환 API)으로 보내는 도구일 뿐, OpenAI 회사에 연결하지 않는다.
 const OpenAI = require('openai').default;
+const http = require('http');
+const https = require('https');
+const { Readable } = require('stream');
+
+/**
+ * 사내 LLM 용 fetch: Node 기본 fetch 는 응답 헤더를 5분까지만 기다린다(undici headersTimeout).
+ * GPU 없는 PC · 바쁜 사내 서버는 큰 기획서에서 첫 응답까지 5분을 넘기므로, 자체 제한이 없는 http 로 보내고
+ * 제한 시간은 OpenAI 클라이언트의 timeout(AbortSignal) 하나로만 관리한다.
+ */
+function longFetch(url, init = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(String(url));
+    const headers = {};
+    new Headers(init.headers || {}).forEach((v, k) => (headers[k] = v));
+    const req = (u.protocol === 'https:' ? https : http).request(u, { method: init.method || 'GET', headers }, (res) => {
+      const h = new Headers();
+      for (const [k, v] of Object.entries(res.headers)) for (const x of [].concat(v)) h.append(k, String(x));
+      const empty = [204, 205, 304].includes(res.statusCode);
+      resolve(new Response(empty ? null : Readable.toWeb(res), { status: res.statusCode, statusText: res.statusMessage, headers: h }));
+    });
+    req.setTimeout(0);
+    req.on('error', reject);
+    if (init.signal) {
+      if (init.signal.aborted) return req.destroy(new Error('Request was aborted.'));
+      init.signal.addEventListener('abort', () => req.destroy(new Error('Request was aborted.')), { once: true });
+    }
+    const body = init.body;
+    if (body == null) req.end();
+    else if (typeof body === 'string' || body instanceof Uint8Array) req.end(body);
+    else if (body instanceof ArrayBuffer) req.end(Buffer.from(body));
+    else Readable.fromWeb(body).pipe(req);
+  });
+}
 
 const PROVIDERS = {
-  gemini: { label: 'Gemini (Google)', envKey: 'GEMINI_API_KEY', defaultModel: 'gemini-flash-latest', keyUrl: 'https://aistudio.google.com/apikey' },
-  claude: { label: 'Claude (Anthropic)', envKey: 'ANTHROPIC_API_KEY', defaultModel: 'claude-opus-5-5', keyUrl: 'https://platform.claude.com/settings/keys' },
-  openai: { label: 'ChatGPT (OpenAI)', envKey: 'OPENAI_API_KEY', defaultModel: 'gpt-5.5', keyUrl: 'https://platform.openai.com/api-keys' },
-  // 사내 LLM: 회사 안 서버(Ollama · vLLM · LM Studio · llama.cpp 등 OpenAI 호환)에서 도는 모델. 자료가 외부로 나가지 않는다.
-  // 키는 서버가 요구할 때만 (대부분 없음). 서버 주소는 settings.json 의 llmBaseUrls.local
-  // 화면의 공급자 카드는 이름을 첫 공백에서 나누므로 '사내 LLM' 은 줄바꿈 없는 공백으로 붙인다
-  local: { label: '사내 LLM (Gemma 등 · OpenAI 호환 서버)', envKey: 'LOCAL_LLM_API_KEY', defaultModel: 'gemma3:27b', keyUrl: null, local: true, defaultBaseUrl: 'http://127.0.0.1:11434/v1' },
+  // 회사 서버(Ollama 등)에서 도는 모델. 자료가 외부로 나가지 않는다. 키는 서버가 요구할 때만 (대부분 없음).
+  // 서버 주소는 settings.json 의 llmBaseUrls.local → 없으면 company.json → 없으면 이 PC(127.0.0.1)
+  local: { label: '사내 LLM (Ollama · Gemma 등)', envKey: 'LOCAL_LLM_API_KEY', defaultModel: 'gemma3:27b', keyUrl: null, local: true, defaultBaseUrl: 'http://127.0.0.1:11434/v1' },
 };
 
-/** Claude/OpenAI 구조화 출력은 모든 object 에 additionalProperties:false 가 필요 */
-function closeObjects(schema) {
-  if (Array.isArray(schema)) return schema.map(closeObjects);
-  if (!schema || typeof schema !== 'object') return schema;
-  const out = {};
-  for (const [k, v] of Object.entries(schema)) out[k] = closeObjects(v);
-  if (out.type === 'object') out.additionalProperties = false;
-  return out;
-}
-
-// parts: [{ kind: 'file', mimeType, data(base64), name } | { kind: 'text', text }]
-
-async function gemini({ apiKey, model, parts, schema }) {
-  const ai = new GoogleGenAI({ apiKey });
-  const response = await ai.models.generateContent({
-    model,
-    contents: parts.map((p) => (p.kind === 'file' ? { inlineData: { mimeType: p.mimeType, data: p.data } } : { text: p.text })),
-    config: { responseMimeType: 'application/json', responseJsonSchema: schema, temperature: 0.2 },
-  });
-  return response.text;
-}
-
-async function claude({ apiKey, model, parts, schema }) {
-  const client = new Anthropic({ apiKey });
-  const content = parts.map((p) => {
-    if (p.kind === 'text') return { type: 'text', text: p.text };
-    if (p.mimeType === 'application/pdf') {
-      return { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data: p.data } };
-    }
-    return { type: 'image', source: { type: 'base64', media_type: p.mimeType, data: p.data } };
-  });
-  // 긴 기획서는 응답이 길어질 수 있으므로 스트리밍으로 받아 타임아웃을 피한다.
-  // 안전 분류기로 거절되면 서버가 같은 요청을 다른 모델로 자동 재시도(fallbacks)
-  const stream = client.beta.messages.stream({
-    model,
-    max_tokens: 64000,
-    betas: ['server-side-fallback-2026-07-01'],
-    fallbacks: 'default',
-    output_config: { effort: 'high', format: { type: 'json_schema', schema: closeObjects(schema) } },
-    messages: [{ role: 'user', content }],
-  });
-  const message = await stream.finalMessage();
-  if (message.stop_reason === 'refusal') throw new Error('Claude가 요청을 거절했습니다. 기획서 내용을 확인해주세요.');
-  if (message.stop_reason === 'max_tokens') throw new Error('응답이 너무 길어 중간에 잘렸습니다. 기획서를 나눠서 첨부해주세요.');
-  return message.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
-}
-
-async function openai({ apiKey, model, parts, schema }) {
-  const client = new OpenAI({ apiKey });
-  const content = parts.map((p) => {
-    if (p.kind === 'text') return { type: 'input_text', text: p.text };
-    const dataUrl = `data:${p.mimeType};base64,${p.data}`;
-    return p.mimeType === 'application/pdf'
-      ? { type: 'input_file', filename: p.name || 'document.pdf', file_data: dataUrl }
-      : { type: 'input_image', detail: 'auto', image_url: dataUrl };
-  });
-  const response = await client.responses.create({
-    model,
-    input: [{ role: 'user', content }],
-    // 선택 필드가 있는 스키마라 strict 모드는 쓰지 않는다 (결과는 아래에서 JSON 검증)
-    text: { format: { type: 'json_schema', name: 'result', schema: closeObjects(schema), strict: false } },
-  });
-  return response.output_text;
-}
-
 // ─────────────────────────────────────────────────────────────
-// 사내 LLM (OpenAI 호환 chat/completions)
+// 사내 LLM (Ollama 등 · OpenAI 호환 chat/completions)
 //  - 모델이 PDF 파일을 직접 받지 못하므로 글자 + 페이지 그림으로 바꿔 보낸다 (그림을 읽는 모델이면 시안 · 흐름도까지 본다)
 //  - 작은 모델은 형식을 깨기도 하므로: JSON 스키마 강제 → 안 되면 JSON 모드 + 프롬프트 안 스키마, 깨지면 한 번 다시 요청
 // ─────────────────────────────────────────────────────────────
@@ -129,7 +93,8 @@ function extractJson(text) {
 
 async function local({ apiKey, model, parts, schema, baseUrl }) {
   // 사내 서버는 큰 문서에서 느릴 수 있어 넉넉히 기다린다
-  const client = new OpenAI({ apiKey: apiKey || 'local', baseURL: baseUrl, timeout: 15 * 60 * 1000, maxRetries: 1 });
+  // GPU 없는 PC 에서는 큰 기획서 한 번에 수십 분이 걸릴 수 있어 30분까지 기다린다 (longFetch 로 Node 기본 5분 제한 없음)
+  const client = new OpenAI({ apiKey: apiKey || 'local', baseURL: baseUrl, timeout: 30 * 60 * 1000, maxRetries: 1, fetch: longFetch });
   const content = [];
   for (const p of parts) {
     if (p.kind === 'text') content.push({ type: 'text', text: p.text });
@@ -157,9 +122,9 @@ async function local({ apiKey, model, parts, schema, baseUrl }) {
   }
 }
 
-const CALLERS = { gemini, claude, openai, local };
+const CALLERS = { local };
 
-/** 이 공급자를 지금 쓸 수 있는지 (외부: API Key · 사내: 서버 주소) */
+/** 지금 쓸 수 있는지 (서버 주소가 있어야 함) */
 const isReady = ({ provider, apiKey, baseUrl }) => {
   const info = PROVIDERS[provider];
   return !!info && (info.local ? !!baseUrl : !!apiKey);
@@ -169,7 +134,7 @@ async function generateJson({ provider, apiKey, model, parts, schema, baseUrl })
   const info = PROVIDERS[provider];
   if (!info) throw new Error(`알 수 없는 AI 공급자: ${provider}`);
   if (!isReady({ provider, apiKey, baseUrl })) {
-    throw new Error(info.local ? `${info.label} 서버 주소가 없습니다. 상단 'AI 설정'에서 입력해주세요.` : `${info.label} API Key가 없습니다. 상단 'AI 설정'에서 입력해주세요.`);
+    throw new Error(`${info.label} 서버 주소가 없습니다. 상단 'AI 설정'에서 입력해주세요.`);
   }
   let text;
   try {

@@ -43,6 +43,7 @@ ${partners()}
 <a href="/" class="lg" id="lgA">로고 링크</a><a href="/" class="lg" id="lgB" style="display:none">로고 링크</a>
 <div id="topBar">앱 설치 안내 <button type="button" onclick="topBar.remove()">오늘 하루 보지 않기</button></div>
 <div id="floatPop" style="position:fixed;right:10px;bottom:10px;background:#fff;border:1px solid #999;padding:8px">새 기능 안내 <button type="button" onclick="floatPop.remove()">오늘 하루 보지 않기</button></div>
+<div class="ticker"><a href="/support" id="tick">코스피 2,512.30 상승</a> <button type="button">시세 더보기</button></div>
 <button type="button" id="openModal">공지 보기</button>
 <dialog id="dlg"><p>점검 안내 공지</p><button type="button" id="closeModal">닫기</button></dialog>
 <button type="button" id="acc" aria-expanded="false" aria-controls="accBody">자주 묻는 질문 펼치기</button>
@@ -52,6 +53,10 @@ ${M('<div style="width:900px;background:#eee">넓은 홍보 영역</div>', '<div
 <script>
 // 같은 이름의 로고 링크 두 개가 번갈아 보임 · 같은 문구의 '보지 않기' 버튼이 두 개 (오탐 방지 확인용, 버그 아님)
 setInterval(() => { const a = lgA.style.display === 'none'; lgA.style.display = a ? '' : 'none'; lgB.style.display = a ? 'none' : ''; }, 1500);
+// 시세처럼 몇 초마다 저절로 바뀌는 링크 (클릭 결과로 오인하지 않는지 확인용, 버그 아님)
+const TICKS = ['코스피 2,512.30 상승', '코스닥 801.25 하락', '환율 USD 1,342.00 하락'];
+let tk = 0;
+setInterval(() => { tk = (tk + 1) % TICKS.length; tick.textContent = TICKS[tk]; }, 4000);
 openModal.onclick = () => dlg.showModal();
 closeModal.onclick = () => { ${M('', 'dlg.close();')} };
 acc.onclick = () => { ${M('', "const o = acc.getAttribute('aria-expanded') === 'true'; acc.setAttribute('aria-expanded', String(!o)); accBody.hidden = o;")} };

@@ -29,11 +29,13 @@ const NUM = /\d+(?:[.,:]\d+)*/g;
 const hasNumber = (t) => /\d/.test(t);
 function textPattern(t, anchored) {
   if (!hasNumber(t)) return JSON.stringify(t);
+  // 정규식 getByText 는 공백을 합치지 않은 원래 글자(textContent)와 비교한다.
+  // 소스의 줄바꿈 · 탭 · 겹친 공백도 맞도록 공백은 \s+ 로, 앞뒤 공백은 허용
   const body = t
     .split(NUM)
-    .map(escapeRegex)
+    .map((s) => escapeRegex(s).replace(/\s+/g, '\\s+'))
     .join('\\d+(?:[.,:]\\d+)*');
-  return `new RegExp(${JSON.stringify(anchored ? `^${body}$` : body)})`;
+  return `new RegExp(${JSON.stringify(anchored ? `^\\s*${body}\\s*$` : body)})`;
 }
 
 /** URL 비교용 정규식 코드. hostOnly 면 origin 까지만 비교 */

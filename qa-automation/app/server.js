@@ -12,6 +12,7 @@ require('dotenv').config({ path: ENV_PATH, quiet: true });
 const { generateDocTestCases, mapDocToFeatures, toCsv } = require('./doc-testcases');
 const { importTcFile, looksLikeTcFile, ruleMapTcs } = require('./tc-import');
 const { PROVIDERS, isReady, checkLocal } = require('./llm');
+const { company } = require('./company');
 const { analyzeSiteWithAi } = require('./site-ai');
 const { buildCasesHtml } = require('./cases-report');
 const { encryptionAvailable, sealFile, openSealed, tempPath, createSecretStore, maskSecrets } = require('./secure-store');
@@ -35,7 +36,8 @@ let APP_URL = 'http://127.0.0.1';
 
 // authMaxAgeDays: 저장된 로그인을 자동 삭제하기까지의 일수 (0 이면 자동 삭제 안 함)
 // llmBaseUrls: 사내 LLM 처럼 주소로 연결하는 공급자의 서버 주소
-const DEFAULT_SETTINGS = { resultsDir: DEFAULT_RESULTS_DIR, llmProvider: 'gemini', llmModels: {}, llmBaseUrls: {}, authMaxAgeDays: 7 };
+// 회사 서버(company.json)가 있으면 처음 설치한 사람도 바로 사내 LLM 을 쓰도록 기본 공급자를 사내 LLM 으로
+const DEFAULT_SETTINGS = { resultsDir: DEFAULT_RESULTS_DIR, llmProvider: 'local', llmModels: {}, llmBaseUrls: {}, authMaxAgeDays: 7 };
 
 function loadSettings() {
   try {
@@ -51,6 +53,8 @@ const baselines = createBaselineStore(path.join(USER_DIR, 'baselines'));
 // 비밀값(암호화) · 사이트별 마지막 실행 설정
 const secrets = createSecretStore(path.join(USER_DIR, 'secrets'));
 const projects = createProjectStore(path.join(USER_DIR, 'projects'));
+// TC 묶음: 'TC 작성'에서 만들고 'TC 보기' · 'TC Run' · 'Dashboard' 에서 쓴다
+const tcSets = require('./tc-sets').createTcSetStore({ dir: path.join(USER_DIR, 'tcsets'), playwrightCli: PLAYWRIGHT_CLI, playwrightConfig: PLAYWRIGHT_CONFIG, workspace: WORKSPACE });
 // 시나리오(사용자 흐름) JSON: 사이트(host)별 폴더. QA_SCENARIO_DIR 이 있으면 그 폴더만 사용 (자가 검증용)
 const SCENARIOS_ROOT = path.join(USER_DIR, 'scenarios');
 const scenarioDirOf = (url) => process.env.QA_SCENARIO_DIR || path.join(SCENARIOS_ROOT, projects.hostOf(url) || '_');
@@ -63,11 +67,16 @@ function saveSettings() {
 
 /** 현재 선택된 AI 공급자 설정 */
 function currentLlm() {
-  const provider = PROVIDERS[settings.llmProvider] ? settings.llmProvider : 'gemini';
+  // 외부 AI 는 없앴다: 예전 설정(gemini · claude · openai)이 남아 있어도 사내 LLM 으로
+  const provider = 'local';
   const info = PROVIDERS[provider];
   const apiKey = process.env[info.envKey];
-  const baseUrl = info.local ? (settings.llmBaseUrls || {})[provider] || info.defaultBaseUrl : undefined;
-  return { provider, label: info.label, local: !!info.local, apiKey, baseUrl, model: settings.llmModels[provider] || info.defaultModel, ready: isReady({ provider, apiKey, baseUrl }) };
+  // 사내 LLM 주소 · 모델: 사용자가 넣은 값 → 회사 서버(company.json) → 이 PC(127.0.0.1)
+  const comp = info.local ? company() : null;
+  const userBase = info.local ? (settings.llmBaseUrls || {})[provider] || '' : '';
+  const baseUrl = info.local ? userBase || (comp && comp.url) || info.defaultBaseUrl : undefined;
+  const model = settings.llmModels[provider] || (comp && comp.model) || info.defaultModel;
+  return { provider, label: info.label, local: !!info.local, apiKey, baseUrl, model, ready: isReady({ provider, apiKey, baseUrl }) };
 }
 
 function llmSettingsView() {
@@ -76,8 +85,10 @@ function llmSettingsView() {
     providers: Object.entries(PROVIDERS).map(([id, p]) => ({
       id, label: p.label, keyUrl: p.keyUrl, defaultModel: p.defaultModel,
       model: settings.llmModels[id] || '', hasKey: !!process.env[p.envKey],
-      local: !!p.local, baseUrl: p.local ? (settings.llmBaseUrls || {})[id] || '' : undefined, defaultBaseUrl: p.defaultBaseUrl,
+      local: !!p.local, baseUrl: p.local ? (settings.llmBaseUrls || {})[id] || '' : undefined,
+      defaultBaseUrl: p.local ? (company() || {}).url || p.defaultBaseUrl : undefined,
     })),
+    company: company(),
   };
 }
 
@@ -503,11 +514,99 @@ function attachScenarioResults(sc, tests) {
   };
 }
 
+// ── Dashboard: TC 묶음별 실행 결과 모으기 ────────────────────
+const RUN_SEVERITY = ['passed', 'skipped', 'flaky', 'failed'];
+const caseKey = (group, title) => `${group} › ${title}`;
+let runIndexCache = { at: 0, dir: '', runs: [] };
+
+/** 결과 폴더에서 TC 묶음으로 실행한 기록(summary.json)을 모은다 (10초 캐시) */
+function setRunIndex() {
+  if (runIndexCache.dir === settings.resultsDir && Date.now() - runIndexCache.at < 10000) return runIndexCache.runs;
+  const runs = [];
+  let names = [];
+  try {
+    names = fs.readdirSync(settings.resultsDir);
+  } catch {}
+  for (const name of names) {
+    const file = path.join(settings.resultsDir, name, 'summary.json');
+    let r;
+    try {
+      r = JSON.parse(fs.readFileSync(file, 'utf-8'));
+    } catch {
+      continue;
+    }
+    if (r.task !== 'runSet' || !r.tcSet || !r.tests) continue;
+    // 같은 TC 를 여러 브라우저로 돌렸으면 가장 나쁜 결과
+    const statuses = {};
+    for (const g of r.tests.groups || []) {
+      for (const t of g.tests || []) {
+        const k = caseKey(g.title, t.title);
+        if (!statuses[k] || RUN_SEVERITY.indexOf(t.status) > RUN_SEVERITY.indexOf(statuses[k])) statuses[k] = t.status;
+      }
+    }
+    runs.push({ id: r.id, setId: r.tcSet.id, startedAt: r.startedAt, finishedAt: r.finishedAt, browsers: r.browsers, stopped: !!r.stopped, statuses });
+  }
+  runs.sort((a, b) => a.startedAt - b.startedAt);
+  runIndexCache = { at: Date.now(), dir: settings.resultsDir, runs };
+  return runs;
+}
+
+/** 'TC Run' 에서 '지난번 실패한 TC 만' 고르기용: 마지막 실행의 TC 별 결과 */
+function lastResultsOf(setId) {
+  const runs = setRunIndex().filter((r) => r.setId === setId);
+  const last = runs[runs.length - 1];
+  return last ? { runId: last.id, at: last.startedAt, statuses: last.statuses } : null;
+}
+
+/** Dashboard 데이터: 실행 목록(최근 30번) + TC 별 실행마다의 결과. 차트 · 고른 TC 거르기는 화면에서 */
+function dashboardOf(setId) {
+  const set = setId && tcSets.get(setId);
+  if (!set) return { set: null, runs: [], cases: [] };
+  const runs = setRunIndex().filter((r) => r.setId === set.id).slice(-30);
+  const cases = set.tests.map((t) => {
+    const k = caseKey(t.group, t.title);
+    return { key: t.key, group: t.group, title: t.title, results: runs.map((r) => r.statuses[k] || null) };
+  });
+  return {
+    set: { id: set.id, name: set.name, createdAt: set.createdAt, source: set.source, total: set.tests.length },
+    runs: runs.map(({ statuses, ...r }) => r),
+    cases,
+  };
+}
+
+/** TC 작성 결과를 TC 묶음으로 저장 */
+async function saveTcSet(config, result, { generated, plan, mappings, aiMappings }) {
+  setPhase('TC 묶음 저장 중');
+  const url = config.target.url;
+  const file = config.spec.file;
+  const source = { type: url && file ? 'url+doc' : url ? 'url' : 'doc', url: url || null, fileName: file ? file.name : null, mode: config.mode };
+  let casesHtml = null;
+  try {
+    if (plan || result.doc) casesHtml = buildCasesHtml({ plan, result });
+  } catch (e) {
+    log(`[경고] TC 보기 화면을 만들지 못했습니다: ${e.message}`);
+  }
+  const fallbackName = url ? `${new URL(url).host}${file ? ` + ${file.name}` : ''}` : file ? file.name : result.id;
+  const meta = await tcSets.create({
+    id: result.id, name: config.name || fallbackName, source, config: storableConfig(config), appVersion: VERSION,
+    generatedDir: generated ? GENERATED_DIR : null,
+    extras: { doc: result.doc, docMappings: mappings, ai: result.ai, aiMappings, scenarios: result.scenarios, casesHtml },
+  });
+  // TC 보기 화면(cases.html)이 페이지 캡처를 상대 경로로 부른다
+  const screens = path.join(GENERATED_DIR, 'screens');
+  if (generated && fs.existsSync(screens)) fs.cpSync(screens, path.join(tcSets.dir, meta.id, 'screens'), { recursive: true });
+  result.tcSet = { id: meta.id, name: meta.name, counts: meta.counts };
+  log(`[TC 작성] TC 묶음 "${meta.name}" 저장: 자동 실행 가능 ${meta.counts.runnable}건${meta.counts.doc ? ` · 기획서 TC ${meta.counts.doc}건` : ''}. 'TC 보기'에서 확인하고 'TC Run'에서 골라 실행하세요.`);
+}
+
 async function runJob(config) {
   const url = config.target.url;
   // 범위 'pages' · 'changes' 는 아직 실행기가 없으므로 전체 사이트로 처리
   const scope = config.scope.mode === 'single' ? 'single' : 'all';
   const { mode, useLogin, baselineRun } = config;
+  const task = config.task || 'run';
+  // TC Run: 저장된 TC 묶음 (분석 · TC 작성 없이 그 테스트 코드에서 고른 것만 실행)
+  const fromSet = task === 'runSet' ? tcSets.get(config.tcSetId) : null;
   const file = config.spec.file;
   const browsers = config.runtime.browsers;
   const clickAll = config.safety.clickAll;
@@ -539,6 +638,7 @@ async function runJob(config) {
     fileName: file ? file.name : null,
     startedAt: Date.now(),
     doc: null, ai: null, tests: null, reportUrl: null, errors: [],
+    task, ...(fromSet ? { tcSet: { id: fromSet.id, name: fromSet.name } } : {}),
   };
   const llm = currentLlm();
   let mappings = null;
@@ -548,8 +648,16 @@ async function runJob(config) {
   let aiMappings = null;
 
   try {
-    // 1) 기획서 → TC
-    if (file && looksLikeTcFile(file)) {
+    // 1) 기획서 → TC (TC Run 이면 묶음에 저장된 것을 그대로 쓴다)
+    if (fromSet) {
+      result.doc = tcSets.extra(fromSet.id, 'doc');
+      mappings = tcSets.extra(fromSet.id, 'doc-mappings');
+      result.ai = tcSets.extra(fromSet.id, 'ai');
+      aiMappings = tcSets.extra(fromSet.id, 'ai-mappings');
+      const sc = tcSets.extra(fromSet.id, 'scenarios');
+      if (sc) result.scenarios = sc;
+      log(`[TC Run] TC 묶음 "${fromSet.name}" (${new Date(fromSet.createdAt).toLocaleString('ko-KR')} 작성)에서 고른 TC 를 실행합니다. 분석 · TC 작성은 하지 않습니다.`);
+    } else if (file && looksLikeTcFile(file)) {
       // 사용자 TC 파일(CSV · TSV): AI 로 새로 쓰지 않고 그대로 가져온다 → 화면과 짝지어 '내 TC 대비 자동화 현황'
       try {
         result.doc = importTcFile(file);
@@ -562,7 +670,7 @@ async function runJob(config) {
       setPhase('기획서 분석 및 TC 작성 중');
       log(`[기획서] ${file.name} 분석 중 (${llm.label} · ${llm.model})...`);
       try {
-        result.doc = await generateDocTestCases(file, { url, llm });
+        result.doc = await generateDocTestCases(file, { url, llm, onProgress: (m) => log(`[기획서] ${m}`) });
         log(`[기획서] TC ${result.doc.testCases.length}건 작성 완료`);
       } catch (e) {
         result.errors.push(`기획서 분석 실패: ${e.message}`);
@@ -594,7 +702,13 @@ async function runJob(config) {
       const baseline = baselines.get(url, crawlScope);
       const useBaseline = !!(baselineRun && baseline && !result.doc && mode !== 'ai');
       if (baselineRun && !useBaseline) log('[기준] 승인된 기준이 없거나(기획서 · AI 테스트는 제외) 사용할 수 없어 새로 분석합니다.');
-      if (useBaseline) {
+      let selection = null;
+      if (fromSet) {
+        setPhase('TC 묶음 준비 중');
+        selection = tcSets.materialize(fromSet.id, GENERATED_DIR, config.tests);
+        log(`[TC Run] ${selection.count} / ${fromSet.tests.length}건 실행`);
+        result.selected = selection.count;
+      } else if (useBaseline) {
         setPhase('승인된 기준으로 테스트 준비 중');
         fs.rmSync(GENERATED_DIR, { recursive: true, force: true });
         fs.mkdirSync(GENERATED_DIR, { recursive: true });
@@ -637,7 +751,7 @@ async function runJob(config) {
       result.cachedPages = analysis.pages.filter((p) => p.cached).map((p) => p.path);
 
       // 변경 감지: 승인된 기준이 있으면 기준과, 없으면 같은 URL · 범위의 직전 실행과 비교
-      if (!useBaseline) {
+      if (!useBaseline && !fromSet) {
         let against = null;
         if (baseline) {
           against = { kind: 'baseline', label: `승인된 기준 (${new Date(baseline.approvedAt).toLocaleString('ko-KR')} · ${baseline.runId})`, analysis: JSON.parse(fs.readFileSync(path.join(baseline.dir, 'analysis.json'), 'utf-8')) };
@@ -667,7 +781,7 @@ async function runJob(config) {
 
       // 3) 기획서 TC ↔ 실제 화면 요소 매핑 → 기획서 기준 테스트 생성
       let docSpecCount = 0;
-      if (result.doc) {
+      if (result.doc && !fromSet) {
         setPhase('기획서 TC와 화면 요소 매핑 중');
         try {
           // AI 키가 없으면(가져온 TC 파일만 해당) 화면 요소 이름 · 문구 기준 규칙 매칭
@@ -689,7 +803,7 @@ async function runJob(config) {
       }
 
       // 3-1) AI 테스트: 페이지 스크린샷 + 화면 요소 → AI 가 기대 동작 기준 TC 작성 + 화면 이슈 보고
-      if (mode === 'ai') {
+      if (mode === 'ai' && !fromSet) {
         setPhase('AI가 화면을 분석하고 TC 작성 중');
         log(`[AI 분석] ${analysis.pages.length}개 페이지 분석 시작 (${llm.label} · ${llm.model})`);
         try {
@@ -706,8 +820,10 @@ async function runJob(config) {
       }
 
       // 3-2) 시나리오: 이 사이트의 시나리오 폴더에 있는 사용자 흐름 JSON → 테스트 (기대값 = 사람이 쓴 값)
-      const docOnly = scope === 'single' && result.doc && docSpecCount > 0;
-      if (!docOnly) {
+      const docOnly = !fromSet && scope === 'single' && result.doc && docSpecCount > 0;
+      if (fromSet) {
+        // 시나리오 테스트는 묶음에 이미 들어 있다
+      } else if (!docOnly) {
         const dir = scenarioDirOf(url);
         try {
           const items = prepareScenarios({
@@ -731,10 +847,11 @@ async function runJob(config) {
         fs.rmSync(path.join(GENERATED_DIR, 'scenario'), { recursive: true, force: true });
       }
 
-      // 4) 실행. '입력한(첨부한) 사이트(PDF)만' + 기획서면 기획서 기반 테스트만 실행
+      // 4) 실행. '입력한(첨부한) 사이트(PDF)만' + 기획서면 기획서 기반 테스트만 실행. TC 작성(generate)은 여기서 멈추고 묶음으로 저장
+      if (task !== 'generate') {
       setPhase(`${docOnly ? '기획서 기반 테스트' : '생성된 테스트'} 실행 중 (${browsers.map((b) => BROWSER_LABEL[b]).join(', ')})`);
       const reportDir = path.join(runDir, 'report');
-      await runNode([PLAYWRIGHT_CLI, 'test', '--config', PLAYWRIGHT_CONFIG, `--reporter=list,html,json,${PROGRESS_REPORTER}`], {
+      await runNode([PLAYWRIGHT_CLI, 'test', '--config', PLAYWRIGHT_CONFIG, `--reporter=list,html,json,${PROGRESS_REPORTER}`, ...(selection ? ['--test-list', selection.listFile] : [])], {
         QA_TEST_SUBDIR: docOnly ? 'doc' : '',
         QA_BROWSERS: browsers.join(','),
         PLAYWRIGHT_JSON_OUTPUT_NAME: path.join(runDir, 'results.json'),
@@ -747,7 +864,12 @@ async function runJob(config) {
       result.tests = summarizeReport(path.join(runDir, 'results.json'));
       if (!result.tests) throw new Error('테스트 결과를 찾을 수 없습니다.');
       result.reportUrl = `/results/${id}/report/index.html`;
+      }
     }
+    // TC 작성: 실행하지 않고 TC 묶음으로 저장 ('TC 보기'에서 보고 'TC Run'에서 골라 실행)
+    // 만든 것이 없으면(기획서 읽기 실패 · URL 없음) 빈 묶음을 남기지 않는다
+    if (task === 'generate' && (url || (result.doc && (result.doc.testCases || []).length))) await saveTcSet(config, result, { generated: !!url, plan, mappings, aiMappings });
+    else if (task === 'generate') log('[TC 작성] 만든 TC 가 없어 TC 묶음을 저장하지 않았습니다.');
   } catch (e) {
     result.errors.push(e.message);
     if (state.stopRequested) result.stopped = true;
@@ -782,6 +904,7 @@ async function runJob(config) {
       result.baseline = b ? { runId: b.runId, approvedAt: b.approvedAt, approvedBy: b.approvedBy, appVersion: b.appVersion } : null;
     }
     fs.writeFileSync(path.join(runDir, 'summary.json'), JSON.stringify(result, null, 2), 'utf-8');
+    runIndexCache.at = 0;
     state.running = false;
     state.logFile = null;
     if (authHandle) authHandle.cleanup();
@@ -858,13 +981,119 @@ function saveApiKey(envKey, key) {
   process.env[envKey] = key;
 }
 
+// ── 원격 접속 (Cloudflare 터널 등으로 이 PC 의 화면을 다른 사람이 브라우저로 쓸 때) ─────────
+// 이 PC(127.0.0.1)가 아닌 주소로 들어온 요청은 접속 키가 있어야 한다. 키는 링크(?key=…)로 한 번 받으면 쿠키로 기억.
+// 이 PC 에 창 · 대화상자를 띄우는 기능(폴더 선택 · 로그인 창 등)과 설정 · 비밀값 변경은 원격에서 막는다.
+const crypto = require('crypto');
+const REMOTE_BLOCKED = ['/api/share', '/api/results-dir', '/api/open-folder', '/api/login/start', '/api/login/done', '/api/login/cancel', '/api/scenarios/open', '/api/settings', '/api/secrets'];
+const isRemote = (req) => !!req.headers['cf-connecting-ip'] || !/^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i.test(req.headers.host || '');
+function remoteKey() {
+  if (!settings.remoteKey) {
+    settings.remoteKey = crypto.randomBytes(18).toString('base64url');
+    saveSettings();
+  }
+  return settings.remoteKey;
+}
+const sameSecret = (a, b) => !!a && !!b && a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
+/** 원격 요청이 들어와도 되는지. 아니면 응답(401 · 키를 쿠키로 바꾸는 이동)을 보내고 false */
+function remoteAllowed(req, res) {
+  const key = remoteKey();
+  const cookie = (req.headers.cookie || '').split(/;\s*/).map((c) => c.split('=')).find(([k]) => k === 'qa_key');
+  if (cookie && sameSecret(decodeURIComponent(cookie[1] || ''), key)) return true;
+  const u = new URL(req.url, 'http://x');
+  if (sameSecret(u.searchParams.get('key') || '', key)) {
+    u.searchParams.delete('key');
+    res.writeHead(302, { 'Set-Cookie': `qa_key=${encodeURIComponent(key)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${30 * 86400}`, Location: u.pathname + u.search });
+    res.end();
+    return false;
+  }
+  res.writeHead(401, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end('<!doctype html><meta charset="utf-8"><title>접속 키 필요</title><p style="font-family:sans-serif;padding:40px">QA_Automation_KC: 접속 키가 들어 있는 링크로 열어주세요.</p>');
+  return false;
+}
+
+// ── 도메인으로 공유: Cloudflare 임시 터널(trycloudflare.com)로 이 PC 의 화면을 다른 사람 브라우저에 연다 ──
+// 계정 없이 쓰는 임시 주소라 켤 때마다 주소가 바뀐다. 접속 키가 붙은 링크로만 열린다 (remoteAllowed).
+let share = null; // { child, url, startedAt }
+function cloudflaredExe() {
+  const c = [
+    path.join(process.env['ProgramFiles(x86)'] || '', 'cloudflared', 'cloudflared.exe'),
+    path.join(process.env.ProgramFiles || '', 'cloudflared', 'cloudflared.exe'),
+    '/opt/homebrew/bin/cloudflared',
+    '/usr/local/bin/cloudflared',
+  ];
+  return c.find((p) => p && fs.existsSync(p)) || 'cloudflared';
+}
+const shareView = () => (share && share.url ? { on: true, url: share.url, link: `${share.url}/?key=${encodeURIComponent(remoteKey())}`, startedAt: share.startedAt } : { on: false });
+function startShare() {
+  if (share && share.url) return Promise.resolve(shareView());
+  return new Promise((resolve, reject) => {
+    const port = server.address().port;
+    const child = spawn(cloudflaredExe(), ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], { windowsHide: true });
+    share = { child, url: null, startedAt: Date.now() };
+    const timer = setTimeout(() => { stopShare(); reject(new Error('Cloudflare 주소를 30초 안에 받지 못했습니다. 인터넷 연결을 확인해주세요.')); }, 30000);
+    const onData = (d) => {
+      const m = String(d).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+      if (m && share && !share.url) {
+        share.url = m[0];
+        clearTimeout(timer);
+        log(`[공유] ${share.url} 로 이 화면을 열었습니다 (접속 키가 있는 링크로만 접속).`);
+        resolve(shareView());
+      }
+    };
+    child.stdout.on('data', onData);
+    child.stderr.on('data', onData);
+    child.on('error', (e) => { clearTimeout(timer); share = null; reject(new Error(e.code === 'ENOENT' ? 'cloudflared 가 설치되어 있지 않습니다 (winget install Cloudflare.cloudflared).' : e.message)); });
+    child.on('exit', () => { if (share && share.child === child) { if (share.url) log('[공유] 끝났습니다.'); share = null; } });
+  });
+}
+function stopShare() {
+  if (share) killTree(share.child);
+  share = null;
+}
+process.on('exit', stopShare);
+
 const server = http.createServer(async (req, res) => {
   const { pathname } = new URL(req.url, APP_URL);
   lastSeen = Date.now();
 
   try {
+    const remote = isRemote(req);
+    if (remote) {
+      if (!remoteAllowed(req, res)) return;
+      if (REMOTE_BLOCKED.some((p) => pathname === p || pathname.startsWith(`${p}/`))) return json(res, 403, { error: '원격 화면에서는 쓸 수 없는 기능입니다 (서버 PC 에서 해주세요).' });
+    }
     if (req.method === 'GET' && pathname === '/') return sendFile(res, PUBLIC_DIR, 'index.html');
     if (req.method === 'GET' && pathname.startsWith('/static/')) return sendFile(res, PUBLIC_DIR, pathname.slice(8));
+    // TC 묶음: 목록 · 상세(실행 가능한 TC 목록) · 이름 바꾸기 · 삭제 · TC 보기 화면
+    if (req.method === 'GET' && pathname === '/api/tcsets') return json(res, 200, { sets: tcSets.list() });
+    if (pathname.startsWith('/api/tcsets/')) {
+      const [sid, action] = pathname.slice('/api/tcsets/'.length).split('/');
+      const set = tcSets.get(sid);
+      if (!set) return json(res, 404, { error: 'TC 묶음을 찾을 수 없습니다.' });
+      if (req.method === 'GET' && !action) {
+        const { dir, ...meta } = set;
+        return json(res, 200, { ...meta, lastResults: lastResultsOf(set.id) });
+      }
+      if (req.method === 'POST' && action === 'rename') return json(res, 200, { name: tcSets.rename(sid, (await readJson(req)).name) });
+      if (req.method === 'POST' && action === 'delete') {
+        if (state.running) return json(res, 409, { error: '실행 중에는 삭제할 수 없습니다.' });
+        tcSets.remove(sid);
+        log(`[TC 묶음] "${set.name}" 삭제`);
+        return json(res, 200, { ok: true });
+      }
+      return json(res, 404, { error: '알 수 없는 작업' });
+    }
+    if (req.method === 'GET' && pathname.startsWith('/tcsets/')) {
+      const [sid, ...rest] = pathname.slice('/tcsets/'.length).split('/');
+      const set = tcSets.get(sid);
+      if (!set || !rest.length || rest[0] === 'generated') return json(res, 404, { error: 'not found' });
+      return sendFile(res, set.dir, rest.join('/'));
+    }
+    if (req.method === 'GET' && pathname === '/api/dashboard') {
+      const sid = new URL(req.url, APP_URL).searchParams.get('set');
+      return json(res, 200, dashboardOf(sid));
+    }
     if (req.method === 'GET' && pathname.startsWith('/results/')) {
       const { base, rel } = resolveResultFile(pathname.slice(9));
       return sendFile(res, base, rel);
@@ -882,6 +1111,7 @@ const server = http.createServer(async (req, res) => {
         hasApiKey: currentLlm().ready,
         llm: llmSettingsView(),
         resultsDir: settings.resultsDir,
+        remote,
       });
     }
 
@@ -915,6 +1145,25 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && pathname === '/api/heartbeat') return json(res, 200, { ok: true });
+
+    // 도메인으로 공유 (이 PC 에서만)
+    if (req.method === 'GET' && pathname === '/api/share') return json(res, 200, shareView());
+    if (req.method === 'POST' && pathname === '/api/share/start') {
+      try {
+        return json(res, 200, await startShare());
+      } catch (e) {
+        return json(res, 500, { error: e.message });
+      }
+    }
+    if (req.method === 'POST' && pathname === '/api/share/stop') {
+      stopShare();
+      return json(res, 200, shareView());
+    }
+    if (req.method === 'POST' && pathname === '/api/share/new-key') {
+      settings.remoteKey = crypto.randomBytes(18).toString('base64url');
+      saveSettings();
+      return json(res, 200, shareView());
+    }
 
     if (req.method === 'POST' && pathname === '/api/settings') {
       // { provider, apiKey?, model?, baseUrl? } - provider 를 선택 공급자로 지정하고 키/모델/서버 주소 저장
@@ -1010,6 +1259,17 @@ const server = http.createServer(async (req, res) => {
       if (state.running) return json(res, 409, { error: '이미 실행 중인 작업이 있습니다.' });
       // 새 구조(runConfig)와 예전 구조(url · scope · browsers …) 모두 받는다
       const config = normalizeRunConfig(await readJson(req));
+      // TC Run: 묶음에 저장된 대상 주소 · 범위로 실행 (기획서 · AI 는 다시 쓰지 않음)
+      if (config.task === 'runSet') {
+        const set = config.tcSetId && tcSets.get(config.tcSetId);
+        if (!set) return json(res, 400, { error: 'TC 묶음을 찾을 수 없습니다. TC 보기에서 다시 골라주세요.' });
+        if (!set.source.url || !set.tests.length) return json(res, 400, { error: '이 TC 묶음에는 자동 실행할 테스트가 없습니다 (URL 없이 기획서로만 작성됨). URL 을 함께 넣어 다시 작성해주세요.' });
+        const saved = set.config || {};
+        config.target.url = set.source.url;
+        config.scope = { ...config.scope, ...(saved.scope || {}) };
+        config.mode = 'basic';
+        config.spec = { file: null, link: '' };
+      }
       const url = config.target.url;
       const { mode } = config;
       const file = config.spec.file;
@@ -1023,12 +1283,9 @@ const server = http.createServer(async (req, res) => {
         const llm = currentLlm();
         const check = await checkLocal({ baseUrl: llm.baseUrl, apiKey: llm.apiKey, model: llm.model });
         if (!check.ok) {
-          const thisPc = /\/\/(127\.0\.0\.1|localhost)(:|\/)/i.test(llm.baseUrl);
           const how = !check.models.length
-            ? thisPc
-              ? `이 PC 에서 사내 LLM 서버(Ollama 등)가 실행되고 있지 않습니다 (${llm.baseUrl}). 이 PC 에 설치해 실행하거나, AI 설정에서 회사 서버 주소를 넣거나, 외부 AI(Gemini · Claude · ChatGPT)로 바꿔주세요. 설치 방법: docs/internal-llm.md`
-              : `사내 LLM 서버(${llm.baseUrl})에 연결할 수 없습니다. 주소 · 방화벽 · 서버가 켜져 있는지 확인하거나, AI 설정에서 외부 AI 로 바꿔주세요.`
-            : `${check.message}. 서버에서 모델을 받거나(ollama pull ${llm.model}) AI 설정의 모델 이름을 서버에 있는 것으로 바꿔주세요.`;
+            ? `사내 LLM 서버(${llm.baseUrl})에 연결할 수 없습니다. 상단 'AI 설정'에서 서버 주소를 확인하거나, 서버(Ollama)가 켜져 있는지 확인해주세요.`
+            : `${check.message}. AI 설정의 모델 이름을 서버에 있는 것으로 바꿔주세요.`;
           return json(res, 400, { error: how });
         }
       }

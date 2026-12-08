@@ -85,6 +85,11 @@ function normalizeRunConfig(body = {}) {
     mode: b.mode === 'ai' ? 'ai' : 'basic',
     useLogin: b.useLogin !== false,
     baselineRun: b.baselineRun === true,
+    // task: run = 작성하고 바로 실행(예전 방식) · generate = TC 작성만 해서 TC 묶음으로 저장 · runSet = 저장된 TC 묶음에서 고른 TC 실행
+    task: ['generate', 'runSet'].includes(b.task) ? b.task : 'run',
+    name: str(b.name).slice(0, 100),
+    tcSetId: typeof b.tcSetId === 'string' ? b.tcSetId.replace(/[^\w-]/g, '') : null,
+    tests: (Array.isArray(b.tests) ? b.tests : []).filter((t) => typeof t === 'string' && t.length < 2000),
   };
 }
 

@@ -66,13 +66,18 @@
 <body>
 
 <h1>QA_Automation_KC 동작 흐름</h1>
-<div class="sub">URL · 기획서 · 내 TC 파일 · 시나리오를 넣으면 테스트 케이스를 자동으로 만들고 실행해서 결과를 보여주는 프로그램 · v{{VERSION}} 기준</div>
+<div class="sub">URL · 기획서 · 내 TC 파일 · 시나리오로 테스트 케이스를 만들어 저장하고(TC 작성), 골라서 실행하고(TC Run), 결과를 모아 보는(Dashboard) 프로그램 · v{{VERSION}} 기준</div>
 
 <h2>1. 한눈에 보기</h2>
 <div class="flow">
   <div class="row">
-    <div class="step in"><div class="n">STEP 1</div><div class="t">입력</div><div class="d">[필수] URL 또는 기획서 · [권장] 로그인 · 기획서/내 TC 파일(CSV) · 범위 · 브라우저 · 화면 언어 · 다국어 · [선택] 동작 확인 범위 · 승인된 기준 · 시나리오 폴더 · 결과 폴더</div></div>
-    <div class="side"><b>로그인이 필요한 사이트</b><br>로그인 창에서 사람이 직접 로그인(ID/PW · SNS · 인증) → 로그인 상태를 암호화해 저장하고 이후 모든 단계에 사용<br><b>AI 설정</b> 외부 AI(Gemini · Claude · ChatGPT) 또는 <b>사내 LLM</b>(Gemma 등, 자료가 회사 밖으로 나가지 않음)<br><b>같은 사이트를 다시 입력</b>하면 지난 설정으로 자동 채움</div>
+    <div class="step in"><div class="n">화면 구성 · 탭 4개</div><div class="t">TC 작성 → TC 보기 → TC Run → Dashboard</div><div class="d"><b>TC 작성</b>(STEP 1~4): 만든 TC 를 <b>TC 묶음</b>으로 저장만 함 · <b>TC 보기</b>: 묶음의 TC 확인 · 이름 바꾸기 · 삭제 · <b>TC Run</b>(STEP 5): 묶음에서 TC 를 골라(전체 · 페이지별 · 지난번 실패만) 실행 — 다시 분석하지 않음 · <b>Dashboard</b>(STEP 6): 묶음의 실행 결과를 모아 차트로</div></div>
+    <div class="side"><b>TC 묶음</b> = 테스트 코드 + 분석 결과 + 기획서 TC 한 벌<br>한 번 작성해 두고 여러 번 · 일부만 실행할 수 있음<br>실행 결과는 묶음별로 쌓여 Dashboard 에 모임</div>
+  </div>
+  <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>
+  <div class="row">
+    <div class="step in"><div class="n">STEP 1 · TC 작성 탭</div><div class="t">입력</div><div class="d">[필수] URL 또는 기획서 · [권장] TC 묶음 이름 · 로그인 · 기획서/내 TC 파일(CSV) · 범위 · 화면 언어 · 다국어 · [선택] 동작 확인 범위 · 승인된 기준 · 시나리오 폴더 · 결과 폴더 (브라우저는 TC Run 에서 고름)</div></div>
+    <div class="side"><b>로그인이 필요한 사이트</b><br>로그인 창에서 사람이 직접 로그인(ID/PW · SNS · 인증) → 로그인 상태를 암호화해 저장하고 이후 모든 단계에 사용<br><b>AI 설정</b> <b>사내 LLM 만</b>: 회사 서버의 Ollama + Gemma 등 (외부 AI 없음, 회사 기본 주소는 company.json)<br><b>같은 사이트를 다시 입력</b>하면 지난 설정으로 자동 채움</div>
   </div>
   <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>
   <div class="row">
@@ -86,28 +91,29 @@
   </div>
   <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>
   <div class="row">
-    <div class="step core"><div class="n">STEP 4</div><div class="t">테스트 케이스 생성</div><div class="d">화면 위→아래 순서로 요소마다 <b>노출 · 문구 · 동작</b> 확인 항목 + 페이지마다 로드 · 모바일 · 접근성 · 다국어 점검, 규칙 기반 오타 의심 검사 · <code>cases.html</code>(실행 전) 저장</div></div>
+    <div class="step core"><div class="n">STEP 4</div><div class="t">테스트 케이스 생성 → TC 묶음 저장</div><div class="d">화면 위→아래 순서로 요소마다 <b>노출 · 문구 · 동작</b> 확인 항목 + 페이지마다 로드 · 모바일 · 접근성 · 다국어 점검, 규칙 기반 오타 의심 검사 → 테스트 코드 · 분석 결과 · 기획서 TC · <code>cases.html</code> 을 <b>TC 묶음</b>으로 저장 (실행은 하지 않음, <b>TC 보기</b> 탭에서 확인)</div></div>
     <div class="side"><b>시나리오 폴더에 JSON 이 있으면</b> 사용자 흐름 테스트도 만듦 (운영 서버 · 탈퇴 · 결제는 제외)<br><b>AI 테스트 버튼</b> 화면 캡처 + 요소 목록을 AI(외부 또는 사내 LLM)에게 보내 기대 동작 TC와 화면 이슈를 추가</div>
   </div>
   <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>
   <div class="row">
-    <div class="step run"><div class="n">STEP 5 · Playwright</div><div class="t">실행 = 실제 사이트와 비교</div><div class="d">Chrome · Safari(WebKit) · Firefox에서 새 브라우저로 사이트를 다시 열고, 분석 때 관찰한 결과대로 동작하는지 확인 — 화면을 한 번 열고 그 화면의 케이스를 이어서 확인, 화면을 바꾼 케이스 뒤에만 다시 엶 (진행률 표시 · 중지 가능)</div></div>
+    <div class="step run"><div class="n">STEP 5 · TC Run 탭 · Playwright</div><div class="t">고른 TC 실행 = 실제 사이트와 비교</div><div class="d">TC 묶음에서 고른 TC 만(다시 분석하지 않고 저장된 테스트 코드 그대로) Chrome · Safari(WebKit) · Firefox에서 새 브라우저로 사이트를 다시 열고, 분석 때 관찰한 결과대로 동작하는지 확인 — 화면을 한 번 열고 그 화면의 케이스를 이어서 확인, 화면을 바꾼 케이스 뒤에만 다시 엶 (진행률 표시 · 중지 가능)</div></div>
     <div class="side"><b>비교 기준</b><br>① 분석 때 실제로 관찰한 동작 (또는 사람이 승인한 기준)<br>② 기획서 · 내 TC 에 적힌 기대 결과<br>③ 시나리오에 사람이 쓴 기대 결과<br>④ AI(외부 · 사내 LLM)가 판단한 기대 동작<br><b>AI 를 바꿔도 실행은 같은 Playwright</b></div>
   </div>
   <div class="arrow-row"><div class="arrow">▼</div><div class="spacer"></div></div>
   <div class="row">
-    <div class="step out"><div class="n">STEP 6</div><div class="t">결과</div><div class="d">앱 화면 결과 · <code>cases.html</code>(대분류 · 중분류 · 소분류 · 과정 · 기대결과 · 결과 · 이유) · 커버리지 · 기준 대비 변경 · 내 TC 대비 자동화 현황 · 시나리오별 결과 · Playwright 리포트(실패 스크린샷 · 영상) · <code>run.log</code></div></div>
+    <div class="step out"><div class="n">STEP 6 · TC Run 결과 · Dashboard 탭</div><div class="t">결과</div><div class="d"><b>Dashboard</b>: 묶음별 실행 횟수 · 마지막 통과율 · 실행별 결과 막대 · 페이지별 최근 결과 · 자주 실패한 TC (특정 TC 만 골라서도) · 실행 결과 화면 · <code>cases.html</code>(대분류 · 중분류 · 소분류 · 과정 · 기대결과 · 결과 · 이유) · 커버리지 · 기준 대비 변경 · 내 TC 대비 자동화 현황 · 시나리오별 결과 · Playwright 리포트(실패 스크린샷 · 영상) · <code>run.log</code></div></div>
     <div class="side"><b>결과 폴더</b>에 실행마다 따로 저장<br>CSV(엑셀)로도 내려받기 가능<br>검토 후 <b>기준으로 승인</b>하면 다음 실행부터 그 기준과 비교</div>
   </div>
 </div>
 
 <div class="note">핵심 원리: 이 프로그램은 <b>사람이 하듯 화면을 직접 눌러 보고</b>(분석), 그때 본 결과를 <b>테스트 코드로 고정</b>한 뒤(생성), <b>새 브라우저에서 다시 해 봐서 같은 결과가 나오는지</b> 확인합니다(실행). 기획서 · 내 TC · 시나리오 · AI를 쓰면 "관찰한 결과" 대신 "기대해야 하는 결과"와 비교할 수 있습니다.</div>
+<p class="small">각 STEP 이 어느 코드 파일에서 일어나는지는 <b>12장 코드북</b>에 정리되어 있습니다.</p>
 
 <h2 class="page-break">2. STEP 1 · 입력</h2>
 <table>
   <tr><th>항목</th><th>내용</th></tr>
   <tr><td class="k">URL</td><td>테스트할 사이트 주소. 기획서만 넣으면 TC 작성까지만 진행</td></tr>
-  <tr><td class="k">기획서 첨부</td><td>PDF · 이미지 · 문서. AI 가 필요: 외부 AI(Gemini · Claude · ChatGPT, API Key) 또는 <b>사내 LLM</b>(Gemma 등 회사 안 서버, 자료가 외부로 나가지 않음)</td></tr>
+  <tr><td class="k">기획서 첨부</td><td>PDF · 이미지 · 문서. <b>사내 LLM</b>(회사 서버의 Ollama + Gemma 등)이 읽음 — 자료가 회사 밖으로 나가지 않음</td></tr>
   <tr><td class="k">내 TC 첨부</td><td>TC 파일(CSV · TSV, TestRail 내보내기 등)을 넣으면 AI로 새로 쓰지 않고 <b>내 TC를 그대로</b> 화면 요소와 짝지어 실행하고 "내 TC 대비 자동화 현황"을 보여줌. AI Key가 없으면 화면 요소 이름 · 문구 · 일반 UI 용어(뒤로가기 = Back 등)가 같은 TC만 규칙으로 짝지음</td></tr>
   <tr><td class="k">화면 언어</td><td>테스트할 언어(이 PC 언어 · 한국어 · 영어 · 일본어 · 중국어 번체 · 태국어). 언어마다 다른 화면이 나오는 서비스에 사용. <b>다국어(XLT) 함께 확인</b>에서 고른 언어마다 같은 화면을 열어 번역 상태를 확인</td></tr>
   <tr><td class="k">시나리오</td><td>[선택] → <b>시나리오 폴더 열기</b>: 사이트별 폴더에 사용자 흐름 JSON(글쓰기 → 등록 → 목록 확인 등)을 두면 실행할 때 함께 실행. URL 을 넣으면 시나리오 개수 · 형식 오류 · 운영 서버 여부를 바로 표시 (형식: docs/scenario-format.md)</td></tr>
@@ -257,6 +263,8 @@
 
 <h2>8. 선택 기능</h2>
 <div class="grid2">
+  <div class="card"><h4><span class="tag t-blue">공유</span> 도메인으로 공유 (Cloudflare)</h4>
+    <ul><li>상단 <b>🔗 도메인 공유</b> → Cloudflare 임시 주소(…trycloudflare.com)로 이 PC 의 화면을 열어 다른 사람도 브라우저로 사용 (설치 없음)</li><li>화면(F/E)만 Cloudflare 주소로 보이고, 분석 · 실행 · 저장 · 사내 LLM(B/E)은 계속 이 PC — 이 PC 와 프로그램이 켜져 있는 동안만 열림</li><li><b>접속 키가 든 링크로만</b> 열림 (한 번 열면 쿠키로 기억) · '새 접속 키'로 이전 링크 막기</li><li>원격에서는 폴더 선택 · 로그인 창 · AI 설정 변경 불가 (이 PC 에 창이 뜨는 기능)</li></ul></div>
   <div class="card"><h4><span class="tag t-purple">기획서</span> URL + 기획서</h4>
     <ul><li>AI가 기획서를 읽고 TC 작성</li><li>TC마다 STEP 3에서 찾은 화면 요소와 연결</li><li>연결된 TC는 기획서의 기대 결과로 실행 · 못 찾은 TC는 "화면에서 못 찾음" · 판단 불가는 "수동 확인 필요"</li><li>기획서와 실제 동작이 다르면 "실제 동작 차이"로 표시</li></ul></div>
   <div class="card"><h4><span class="tag t-purple">AI 테스트</span> URL만</h4>
@@ -322,10 +330,71 @@
   <tr><td class="k">설치 · 업데이트</td><td>새 설치 파일을 실행하면 기존 버전 위에 덮어 설치. 결과 폴더 · AI 키 · 저장된 로그인 등 설정은 유지</td></tr>
 </table>
 
-<h2>12. 버전 이력</h2>
+<h2 class="page-break">12. 코드북 (어느 파일이 무엇을 하나)</h2>
+<p class="small">앞의 흐름(STEP 1~6)이 실제로 어느 코드에서 일어나는지 정리했습니다. 고치거나 확인할 때 이 표에서 파일을 찾으면 됩니다. 사이트별 예외 코드는 없고, 모든 규칙은 아래 파일에 일반 규칙으로 들어 있습니다.</p>
+
+<h3>12-1. 흐름 단계 → 파일</h3>
+<table>
+  <tr><th>단계</th><th>파일</th><th>하는 일</th></tr>
+  <tr><td class="k">앱 시작</td><td><code>app/main.js</code> → <code>app/server.js</code> → <code>app/public/index.html</code></td><td>데스크톱 창을 띄우고, 화면(index.html)과 내부 서버(server.js)를 연결</td></tr>
+  <tr><td class="k">STEP 1 · 입력</td><td><code>app/public/index.html</code> · <code>app/run-config.js</code> · <code>app/projects.js</code></td><td>입력 화면, 실행 설정 한 묶음(runConfig)으로 정리, 사이트별 마지막 설정 기억</td></tr>
+  <tr><td class="k">기획서 → TC</td><td><code>app/doc-testcases.js</code> · <code>app/llm.js</code> · <code>app/pdf-pages.js</code></td><td>기획서를 AI 에 보내 TC 작성. 사내 LLM 은 PDF 를 페이지 그림으로 바꿔 6쪽씩 읽고, TC 마다 근거 페이지 확인</td></tr>
+  <tr><td class="k">내 TC 파일</td><td><code>app/tc-import.js</code></td><td>CSV · TSV TC 를 열 이름으로 읽고, AI 없이 화면 요소와 짝지음</td></tr>
+  <tr><td class="k">STEP 2 · 페이지 찾기</td><td><code>scripts/generate-specs.js</code> (<code>discoverPaths</code> · <code>extractInternalTargets</code>)</td><td>시작 페이지에서 링크를 따라 세부 페이지를 찾음 (같은 호스트 · 시간 한도)</td></tr>
+  <tr><td class="k">STEP 3 · 페이지 분석</td><td><code>scripts/generate-specs.js</code> (<code>analyzePage</code> · <code>probe</code> · <code>detectRolling</code>)</td><td>요소를 찾아 실제로 눌러 보고 결과를 기록, 실시간 콘텐츠 · 저절로 바뀌는 영역 걸러내기</td></tr>
+  <tr><td class="k">STEP 4 · 케이스 생성</td><td><code>scripts/generate-specs.js</code> · <code>scripts/lib/codegen.js</code> · <code>scripts/lib/doc-specs.js</code> · <code>scripts/lib/scenario-specs.js</code></td><td>관찰 결과 · 기획서 TC · 시나리오를 Playwright 테스트 코드(.spec.ts)로 생성</td></tr>
+  <tr><td class="k">STEP 5 · 실행</td><td><code>app/playwright.generated.config.js</code> · <code>tests/support/site.ts</code> · <code>app/progress-reporter.js</code></td><td>생성된 테스트를 브라우저로 실행. site.ts 는 생성된 테스트가 함께 쓰는 실행 도구(화면 열기 · 팝업 · 표 · 모바일 확인)</td></tr>
+  <tr><td class="k">TC 묶음 (TC 보기 · TC Run)</td><td><code>app/tc-sets.js</code> · <code>app/server.js</code> (<code>saveTcSet</code>)</td><td>작성한 TC 를 묶음으로 저장 · 목록 · 이름 바꾸기 · 삭제, 실행할 때 고른 TC 만 목록 파일(--test-list)로 실행</td></tr>
+  <tr><td class="k">STEP 6 · 결과 · Dashboard</td><td><code>app/cases-report.js</code> · <code>app/compare-runs.js</code> · <code>app/baseline.js</code> · <code>app/server.js</code> (<code>dashboardOf</code>)</td><td>케이스 보기(cases.html), 이전 실행과 비교, 승인한 기준 보관, 묶음별 실행 결과 모으기(Dashboard)</td></tr>
+  <tr><td class="k">AI · 사내 LLM</td><td><code>app/llm.js</code> · <code>app/company.js</code> · <code>app/site-ai.js</code></td><td>AI 공급자 공통 호출, 회사 기본 AI 서버 주소, URL AI 테스트</td></tr>
+  <tr><td class="k">보안</td><td><code>app/secure-store.js</code></td><td>저장된 로그인 · 비밀값을 암호화해 보관, 로그에서 가림</td></tr>
+  <tr><td class="k">도메인 공유</td><td><code>app/server.js</code> (<code>startShare</code> · <code>remoteAllowed</code>)</td><td>cloudflared 임시 터널로 화면을 외부 주소에 열기, 원격 접속 키 확인 · 원격에서 막는 기능</td></tr>
+  <tr><td class="k">품질 확인</td><td><code>scripts/selftest.js</code> · <code>selftest/fixture-site.js</code> · <code>selftest/defects.js</code></td><td>버그를 심은 테스트 사이트로 감지율 · 오탐을 잼 (배포 전 필수)</td></tr>
+</table>
+
+<h3>12-2. 파일별 설명</h3>
+<table>
+  <tr><th>파일</th><th>역할</th><th>주요 함수</th></tr>
+  <tr><td class="k" colspan="3">앱 (app/)</td></tr>
+  <tr><td><code>main.js</code></td><td>Electron 진입점. 창 · 폴더 선택 대화상자 · 데이터 폴더 지정</td><td>—</td></tr>
+  <tr><td><code>server.js</code></td><td>앱 내부 서버. 실행 순서 조율(기획서 → 분석 → 테스트 → 결과), 설정 · API</td><td><code>currentLlm</code> · <code>runJob</code> · <code>saveTcSet</code> · <code>dashboardOf</code> · 실행 · 중지 · 결과 · TC 묶음 API</td></tr>
+  <tr><td><code>public/index.html</code></td><td>화면 전체: 탭 4개(Dashboard · TC 작성 · TC 보기 · TC Run) · 진행 · 결과 · AI 설정</td><td><code>showTab</code> · <code>start</code> · <code>buildPicker</code> · <code>drawDash</code></td></tr>
+  <tr><td><code>tc-sets.js</code></td><td>TC 묶음 저장소: 저장(테스트 목록 만들기) · 목록 · 이름 · 삭제 · 실행 준비(고른 TC 목록 파일)</td><td><code>create</code> · <code>list</code> · <code>materialize</code> · <code>listTests</code></td></tr>
+  <tr><td><code>run-config.js</code></td><td>실행 설정 정규화 · 저장용 변환 · 비밀값 참조 찾기</td><td><code>normalizeRunConfig</code> · <code>secretRefsOf</code></td></tr>
+  <tr><td><code>paths.js</code></td><td>코드 위치(읽기 전용)와 데이터 위치(쓰기) 분리</td><td><code>prepareWorkspace</code></td></tr>
+  <tr><td><code>projects.js</code></td><td>사이트별 마지막 실행 설정 기억</td><td><code>createProjectStore</code></td></tr>
+  <tr><td><code>llm.js</code></td><td>사내 LLM(Ollama 등) 호출 (JSON 결과). 기획서는 글자 + 페이지 그림, 응답을 오래 기다릴 수 있게 longFetch</td><td><code>generateJson</code> · <code>local</code> · <code>pdfText</code> · <code>checkLocal</code></td></tr>
+  <tr><td><code>company.js</code></td><td>회사 기본 AI 서버 주소(company.json · 환경 변수). 주소만, 키는 넣지 않음</td><td><code>company</code></td></tr>
+  <tr><td><code>pdf-pages.js</code></td><td>PDF 페이지 → 그림 + 내용 양 · 중복 판별값</td><td><code>renderPdfPages</code></td></tr>
+  <tr><td><code>doc-testcases.js</code></td><td>기획서 → TC, 기획서 TC ↔ 화면 요소 매핑, CSV 내보내기</td><td><code>generateDocTestCases</code> · <code>pdfInBatches</code> · <code>mapDocToFeatures</code></td></tr>
+  <tr><td><code>tc-import.js</code></td><td>사용자 TC 파일 읽기 · 규칙 매칭</td><td><code>importTcFile</code> · <code>ruleMapTcs</code></td></tr>
+  <tr><td><code>site-ai.js</code></td><td>URL AI 테스트: 스크린샷 + 화면 요소 → AI TC · 화면 이슈</td><td><code>analyzeSiteWithAi</code></td></tr>
+  <tr><td><code>cases-report.js</code></td><td>케이스 보기 페이지(cases.html)</td><td><code>buildCasesHtml</code></td></tr>
+  <tr><td><code>compare-runs.js</code></td><td>직전 실행 대비 요소 변경 감지</td><td><code>compareAnalysis</code></td></tr>
+  <tr><td><code>baseline.js</code></td><td>승인된 기준(분석 결과 + 테스트 코드) 보관 · 재사용</td><td><code>createBaselineStore</code></td></tr>
+  <tr><td><code>secure-store.js</code></td><td>로그인 · 비밀값 암호화(Electron safeStorage), 로그 가림</td><td><code>sealFile</code> · <code>maskSecrets</code></td></tr>
+  <tr><td><code>playwright.generated.config.js</code></td><td>테스트 실행 설정 (작업자 4 · 재시도 1 · 확인 대기 5초)</td><td>—</td></tr>
+  <tr><td><code>progress-reporter.js</code></td><td>테스트 진행을 한 줄씩 출력 → 화면 진행 막대</td><td>—</td></tr>
+  <tr><td class="k" colspan="3">하네스 · 생성기 (scripts/)</td></tr>
+  <tr><td><code>generate-specs.js</code></td><td><b>하네스 본체.</b> 페이지 찾기 · 요소 수집 · 눌러 보기 · 실시간 콘텐츠 판별 · 테스트 코드 생성</td><td><code>analyzePage</code> · <code>probe</code> · <code>detectRolling</code> · <code>pageState</code> · <code>specSource</code> · <code>elementTest</code> · <code>tableTest</code> · <code>linkGroupTest</code></td></tr>
+  <tr><td><code>lib/codegen.js</code></td><td>생성기 공통: 요소 찾는 코드 · 숫자/공백에 강한 문구 패턴</td><td><code>locatorCode</code> · <code>textPattern</code></td></tr>
+  <tr><td><code>lib/doc-specs.js</code></td><td>기획서 TC 매핑 → 테스트 코드 (기대값은 기획서 기준)</td><td><code>writeDocSpecs</code></td></tr>
+  <tr><td><code>lib/scenario-specs.js</code></td><td>시나리오 JSON → 테스트 코드, 안전 규칙 검사</td><td><code>validateScenario</code> · <code>scenarioTest</code></td></tr>
+  <tr><td><code>lib/typo.js</code></td><td>AI 없이 하는 오타 의심 검사 (자모 거리)</td><td><code>findTypos</code></td></tr>
+  <tr><td><code>login-session.js</code> · <code>login-check.js</code></td><td>사람이 직접 로그인하는 창 · 로그인 화면 판별</td><td>—</td></tr>
+  <tr><td><code>selftest.js</code></td><td>자가 검증 실행 (정상 모드 오탐 · 버그 모드 감지율)</td><td><code>runTests</code></td></tr>
+  <tr><td><code>build-app.js</code> · <code>build-doc.js</code> · <code>bump-version.js</code> · <code>build-icons.js</code></td><td>설치 파일 빌드 · 이 설명서 PDF · 버전 올리기 · 아이콘</td><td>—</td></tr>
+  <tr><td class="k" colspan="3">실행 도구 · 자가 검증</td></tr>
+  <tr><td><code>tests/support/site.ts</code></td><td>생성된 테스트가 함께 쓰는 실행 도구. 직접 고치는 테스트 파일이 아니라 도구의 일부(설치 파일에 포함)</td><td><code>openScreen</code> · <code>openPage</code> · <code>dismissPopups</code> · <code>mobileOverflow</code> · <code>axeScan</code></td></tr>
+  <tr><td><code>selftest/fixture-site.js</code></td><td>정상 / 버그 모드로 도는 테스트 사이트 (팝업 · 표 · 시세 티커 · 문서 페이지 등)</td><td>—</td></tr>
+  <tr><td><code>selftest/defects.js</code></td><td>심은 버그 목록과 그 버그를 잡아야 하는 케이스</td><td>—</td></tr>
+</table>
+<p class="small">생성된 테스트 코드(<code>tests/generated/*.spec.ts</code>)는 실행할 때마다 위 생성기가 새로 만듭니다. 손으로 고치지 않습니다 — 고칠 것은 생성 규칙(generate-specs.js 등)이나 실행 도구(site.ts)입니다.</p>
+
+<h2>13. 버전 이력</h2>
 {{CHANGELOG}}
 
-<h2 class="page-break">13. 배포 기록 (git)</h2>
+<h2 class="page-break">14. 배포 기록 (git)</h2>
 <p class="small">GitHub 에 올린 배포 태그 목록입니다. 태그마다 GitHub Actions 가 Windows · Mac 설치 파일을 빌드합니다. <code>-r2</code> 는 빌드 설정만 고쳐 같은 버전을 다시 빌드한 기록입니다.</p>
 {{DEPLOYLOG}}
 

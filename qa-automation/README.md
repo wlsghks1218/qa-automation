@@ -4,17 +4,21 @@ URL 또는 기획서(PDF)를 넣으면 테스트 케이스(TC)를 자동으로 �
 
 ## 사용 방법
 
-1. 프로그램을 실행합니다. 바탕화면 아이콘 `QA_Automation_KC`를 누르면 됩니다.
-2. **URL**을 입력하거나 **기획서**를 첨부합니다. 기획서는 창에 끌어다 놓아도 됩니다(PDF, PNG, JPG, WEBP, TXT, MD).
-3. **테스트 범위**를 고릅니다.
-   - **입력한 사이트에 연결된 세부 사이트 모두**: 같은 도메인으로 연결된 페이지를 모두 찾아 테스트합니다.
-   - **입력한(첨부한) 사이트(PDF)만**: 입력한 URL 한 페이지만 테스트합니다. 기획서를 첨부했다면 기획서에 있는 TC만 테스트합니다.
-4. **테스트 브라우저**를 고릅니다. Chrome(Chromium), Safari(WebKit 엔진), Firefox 중 여러 개를 고를 수 있습니다. 여러 개를 고르면 브라우저에 따라 결과가 달라지는 TC를 따로 보여줍니다.
-5. 실행 버튼을 누릅니다. 실행이 끝나면 결과가 화면에 표시되고, 결과 저장 폴더에도 저장됩니다.
-   - **규칙 기반 테스트**: 브라우저가 화면 요소를 직접 눌러보고, 관찰한 동작으로 TC를 만들어 실행합니다. AI를 쓰지 않아 비용이 들지 않습니다.
-   - **AI 테스트**: 규칙 기반 분석에 더해, AI가 각 페이지 스크린샷과 요소 목록을 보고 TC를 작성합니다. 기대 동작은 요소 이름과 맥락을 기준으로 정합니다. 문구, 이미지, 레이아웃, 접근성 이슈도 보고합니다. URL과 AI API Key가 필요합니다.
+화면은 탭 4개입니다.
 
-기획서를 분석하려면 AI API Key가 필요합니다. 상단 **AI 설정**에서 Gemini, Claude, ChatGPT 중 하나를 고르고 키를 입력하세요. 키는 이 PC에만 저장됩니다.
+1. **TC 작성**: URL 을 넣거나 기획서 · 내 TC 파일(CSV)을 첨부하고 **TC 작성**을 누릅니다. 만든 TC 는 실행하지 않고 **TC 묶음**으로 저장됩니다.
+   - **TC 작성**: 브라우저가 화면 요소를 직접 눌러 보고 관찰한 동작으로 TC 를 만듭니다. AI 를 쓰지 않습니다.
+   - **AI 로 TC 작성**: 위 TC 에 더해, 사내 LLM 이 페이지 캡처와 요소 목록을 보고 기대 동작 TC 와 화면 이슈를 추가합니다 (URL 필요).
+   - 기획서를 첨부하면 사내 LLM 이 기획서를 읽고 TC 를 쓴 뒤, 실제 화면 요소와 짝지어 테스트로 만듭니다.
+2. **TC 보기**: 저장된 TC 묶음을 고르면 TC 마다 과정 · 기대 결과 · 근거를 봅니다. 이름 바꾸기 · 삭제도 여기서 합니다.
+3. **TC Run**: TC 묶음과 실행할 TC 를 고르고(전체 · 페이지별 · 지난번 실패만), 브라우저(Chrome · Safari(WebKit) · Firefox)를 골라 실행합니다. 다시 분석하지 않고 저장된 테스트를 그대로 실행합니다.
+4. **Dashboard**: TC 묶음의 실행 결과를 모아 보여줍니다 (실행별 결과 · 페이지별 최근 결과 · 자주 실패한 TC).
+
+### AI (사내 LLM 만 사용)
+
+기획서 읽기와 'AI 로 TC 작성'은 **회사 서버의 사내 LLM(Ollama + Gemma 등)** 으로만 합니다. 외부 AI(Gemini · Claude · ChatGPT)는 쓰지 않으므로 기획서 · 화면 캡처가 회사 밖으로 나가지 않습니다.
+회사 서버 주소는 `app/company.json` 에 넣어 배포하거나, 상단 **AI 설정**에서 입력합니다. 서버 준비 방법은 [docs/internal-llm.md](docs/internal-llm.md).
+사이트 TC 작성 · 실행 · Dashboard 는 AI 없이 동작합니다.
 
 ## 동작 방식
 
@@ -56,7 +60,9 @@ npm run test:generated # 생성된 테스트만 실행
 |---|---|
 | `app/main.js` | Electron 진입점. 창을 띄우고 데이터 폴더를 지정합니다 |
 | `app/server.js` | 화면에서 받은 요청으로 분석 → 생성 → 실행 → 결과 정리를 수행합니다 |
-| `app/llm.js` | Gemini, Claude, ChatGPT를 같은 방식으로 호출하는 공통 인터페이스 |
+| `app/llm.js` | 사내 LLM(Ollama 등) 호출: 기획서를 글자 · 페이지 그림으로 보내고 JSON 결과를 받음 |
+| `app/company.js` | 회사 기본 사내 LLM 서버 주소 (company.json) |
+| `app/tc-sets.js` | TC 묶음 저장 · 목록 · 고른 TC 실행 준비 |
 | `app/doc-testcases.js` | 기획서로 TC 작성, TC와 화면 요소 매핑 |
 | `app/site-ai.js` | AI 테스트: 스크린샷과 요소 목록으로 TC 작성, 이슈 보고 |
 | `scripts/generate-specs.js` | 크롤러. 페이지 탐색, 기능 분석, 기능별 spec 생성 |
@@ -81,5 +87,5 @@ npm run build:mac      # dist/QA_Automation_KC_v0.002_arm64.dmg  (macOS에서만
 
 | 데이터 | Windows | macOS |
 |---|---|---|
-| API Key, 설정 | `%APPDATA%\QA_Automation_KC\` | `~/Library/Application Support/QA_Automation_KC/` |
+| 설정 · TC 묶음 | `%APPDATA%\QA_Automation_KC\` | `~/Library/Application Support/QA_Automation_KC/` |
 | 결과 (기본값) | `문서\QA_Automation_KC\` | `~/Documents/QA_Automation_KC/` |

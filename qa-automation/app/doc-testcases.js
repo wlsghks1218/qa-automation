@@ -61,13 +61,96 @@ function toParts(file) {
   throw new Error(`지원하지 않는 파일 형식입니다: ${file.name} (PDF, PNG, JPG, WEBP, TXT, MD 지원)`);
 }
 
-/** llm: { provider, apiKey, model } */
-async function generateDocTestCases(file, { url, llm }) {
+/** llm: { provider, apiKey, model } · onProgress(문구) */
+async function generateDocTestCases(file, { url, llm, onProgress = () => {} }) {
   const context = url ? `\n\n테스트 대상 URL: ${url}` : '';
+  // 사내 LLM 은 PDF 를 직접 읽지 못해 페이지 그림으로 보낸다. 쪽수가 많으면 앞쪽만 보면 기능 화면을 놓치므로 묶음으로 전부 읽는다
+  if (llm.local && (file.type || '').toLowerCase() === 'application/pdf') {
+    const batched = await pdfInBatches(file, { llm, context, onProgress });
+    if (batched) return batched;
+  }
   const parsed = await generateJson({ ...llm, parts: [...toParts(file), { kind: 'text', text: PROMPT + context }], schema: SCHEMA });
   parsed.testCases = parsed.testCases || [];
   parsed.openQuestions = parsed.openQuestions || [];
   return parsed;
+}
+
+// ── 쪽수가 많은 PDF (사내 LLM) ─────────────────────────────
+const SINGLE_CALL_PAGES = 12; // 이 이하면 한 번에 (llm.js 의 PDF_IMAGE_PAGES 와 같음)
+const BATCH_PAGES = 6; // 한 번에 보여 주는 페이지 수 (작은 모델도 페이지마다 집중하도록)
+const MAX_PAGES = 150;
+
+const BATCH_PROMPT = `당신은 시니어 QA 엔지니어입니다. 지금 보여 주는 것은 기획서의 일부 페이지입니다.
+
+규칙:
+- **이 페이지들에 실제로 보이는 화면 · 버튼 · 문구 · 흐름만** TC 로 작성하세요. 보이지 않는 기능을 추측해서 만들지 마세요.
+- 표지 · 목차 · 팀 소개 · 일정표 · 기술 스택 · 배포 과정 · 후기처럼 테스트할 화면 동작이 없는 페이지는 TC 를 만들지 말고 testCases 를 빈 배열로 두세요.
+- 각 TC 의 source 에는 근거가 된 페이지 번호를 "N쪽" 형식으로 적으세요 (지금 보여 준 페이지 번호만).
+- 화면에 적힌 버튼 이름 · 안내 문구는 그대로 옮기세요 (예: "수정이 완료되었습니다").
+- 정상 흐름을 먼저, 화면에 적힌 조건(오류 문구 · 확인/취소 · 권한)이 있으면 예외 TC 도 작성하세요.
+- 모호하거나 빠진 정책은 openQuestions 에 적으세요. 모든 내용은 한국어로.`;
+
+const normKey = (s) => String(s || '').toLowerCase().replace(/[\s·\-_/()[\]"'.,:]+/g, '');
+const hamming = (a, b) => [...a].reduce((n, c, i) => n + (c !== b[i] ? 1 : 0), 0);
+
+async function pdfInBatches(file, { llm, context, onProgress }) {
+  const { renderPdfPages } = require('./pdf-pages');
+  const { pdfText } = require('./llm');
+  const [text, shots] = await Promise.all([pdfText(file.data).catch(() => ''), renderPdfPages(file.data, { maxPages: MAX_PAGES, scale: 1.25 }).catch(() => ({ pages: [], total: 0 }))]);
+  if (shots.total <= SINGLE_CALL_PAGES || !shots.pages.length) return null;
+
+  // 페이지별 글자 ([N쪽] 표시로 나뉘어 있다)
+  const textOf = {};
+  for (const m of String(text || '').matchAll(/\[(\d+)쪽\]([\s\S]*?)(?=\[\d+쪽\]|$)/g)) textOf[Number(m[1])] = m[2].trim();
+  // 빈 페이지 · 제목만 있는 슬라이드 · 바로 앞과 거의 같은 페이지는 건너뛴다
+  const kept = [];
+  const skipped = [];
+  for (const pg of shots.pages) {
+    const prev = kept[kept.length - 1];
+    const words = (textOf[pg.page] || '').length;
+    if ((pg.ink < 0.02 && words < 60) || (prev && pg.hash && hamming(pg.hash, prev.hash) <= 2)) skipped.push(pg.page);
+    else kept.push(pg);
+  }
+  onProgress(`PDF ${shots.total}쪽 중 ${kept.length}쪽을 ${BATCH_PAGES}쪽씩 읽습니다${skipped.length ? ` (빈 · 제목만 있는 · 같은 페이지 ${skipped.length}쪽 건너뜀)` : ''}`);
+
+  let title = '';
+  const features = [];
+  const testCases = [];
+  const openQuestions = [];
+  const seenTc = new Set();
+  let dropped = 0;
+  for (let i = 0; i < kept.length; i += BATCH_PAGES) {
+    const batch = kept.slice(i, i + BATCH_PAGES);
+    const nums = batch.map((p) => p.page);
+    const known = features.length ? `\n지금까지 찾은 기능(같은 기능이면 이 이름을 그대로 쓰세요): ${features.slice(0, 40).join(', ')}` : '';
+    const parts = [
+      { kind: 'text', text: `기획서 (${file.name || 'document.pdf'}) 전체 ${shots.total}쪽 중 ${nums.join(', ')}쪽${title ? ` · 문서: ${title}` : ''}${known}` },
+      ...batch.flatMap((p) => [
+        { kind: 'text', text: `[${p.page}쪽]${textOf[p.page] ? `\n${textOf[p.page].slice(0, 3000)}` : ''}` },
+        { kind: 'file', mimeType: p.mimeType, data: p.data },
+      ]),
+      { kind: 'text', text: BATCH_PROMPT + context },
+    ];
+    const r = await generateJson({ ...llm, parts, schema: SCHEMA });
+    if (!title && r.documentTitle) title = r.documentTitle;
+    for (const f of r.features || []) if (f && !features.some((x) => normKey(x) === normKey(f))) features.push(f);
+    for (const q of r.openQuestions || []) if (q && !openQuestions.includes(q)) openQuestions.push(q);
+    for (const tc of r.testCases || []) {
+      // 근거 페이지가 이번에 보여 준 페이지가 아니면(보지 않은 내용을 지어낸 것) 버린다. 근거가 비어 있으면 이번 묶음으로 적는다
+      const cited = [...String(tc.source || '').matchAll(/\d+/g)].map((m) => Number(m[0]));
+      if (cited.length && !cited.some((n) => nums.includes(n))) {
+        dropped++;
+        continue;
+      }
+      const key = `${normKey(tc.feature)}|${normKey(tc.title)}`;
+      if (seenTc.has(key)) continue;
+      seenTc.add(key);
+      testCases.push({ ...tc, steps: tc.steps || [], source: cited.length ? tc.source : `${nums[0]}~${nums[nums.length - 1]}쪽` });
+    }
+    onProgress(`${nums[nums.length - 1]}/${shots.total}쪽 읽음 · TC ${testCases.length}건${dropped ? ` (보지 않은 페이지를 근거로 든 TC ${dropped}건 제외)` : ''}`);
+  }
+  testCases.forEach((tc, k) => (tc.id = `TC-${String(k + 1).padStart(3, '0')}`));
+  return { documentTitle: title || file.name, features, testCases, openQuestions, pages: { total: shots.total, read: kept.length, skipped, dropped } };
 }
 
 // ─────────────────────────────────────────────────────────────

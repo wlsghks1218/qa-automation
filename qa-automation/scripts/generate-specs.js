@@ -768,7 +768,10 @@ function tableLayoutInPage(table) {
   const headRow = table.querySelector('thead tr') || table.querySelector('tr');
   if (!headRow) return null;
   const heads = grid([headRow])[0];
-  const body = grid(Array.from(table.querySelectorAll('tbody tr')).filter((r) => r !== headRow)).filter((r) => r.length === heads.length);
+  const allRows = grid(Array.from(table.querySelectorAll('tbody tr')).filter((r) => r !== headRow));
+  const body = allRows.filter((r) => r.length === heads.length);
+  // 분석 때 이미 칸 수가 다른 행이 있으면(마크업이 원래 그런 표) 칸 수 확인을 만들지 않는다
+  const evenRows = allRows.every((r) => r.length === heads.length || r.length <= 1);
   const PLACEHOLDER = /^[-–—·]?$/;
   const KINDS = [
     ['date', /^\d{4}[-./]\d{1,2}[-./]\d{1,2}/],
@@ -781,7 +784,7 @@ function tableLayoutInPage(table) {
     return { name, kind };
   });
   const r = table.getBoundingClientRect();
-  return { heads, cols, rows: body.length, pos: { y: Math.round(r.top + scrollY), x: Math.round(r.left + scrollX) } };
+  return { heads, cols, rows: body.length, evenRows, pos: { y: Math.round(r.top + scrollY), x: Math.round(r.left + scrollX) } };
 }
 
 /** 검색어로 쓸 값: 첫 항목에서 글자가 들어간 2~15자 단어 (실행 시점의 실제 데이터) */
@@ -1243,6 +1246,8 @@ function makeReset(context, page, url, cookies, storage) {
 
 // 한 페이지 안에서 동시에 눌러 볼 탭 수 (시작 페이지만. 세부 페이지는 페이지 단위로 이미 동시에 분석한다)
 const PROBE_WORKERS = Number(process.env.QA_PROBE_WORKERS || 3);
+// 클릭 결과를 주장한 요소가 있을 때, 아무것도 누르지 않고 지켜보는 시간(초). 시세 · 속보 순환처럼 저절로 바뀌는 영역을 가려낸다
+const IDLE_WATCH_SEC = Number(process.env.QA_IDLE_WATCH_SEC || 12);
 
 async function analyzePage(newContext, pagePath, { commonSignatures, collectCommon, commonAsFeatures = false, budgetMs = PAGE_BUDGET_MS, probeWorkers = 1 }) {
   const tag = pagePath;
@@ -1698,6 +1703,61 @@ async function analyzePage(newContext, pagePath, { commonSignatures, collectComm
       for (const w of workers.slice(1)) await w.ctx.close().catch(() => {});
     }
 
+    // 저절로 바뀌는 영역 확인: 클릭 · 마우스 오버 결과로 본 문구(콘텐츠 노출 · 툴팁 · 호버 메뉴 · 모달)가
+    // 아무것도 누르지 않아도 나타나거나 사라지면(증시 시세 · 속보 · 헤드라인 순환 등) 그 요소의 결과가 아니다.
+    // 몇 초마다 바뀌는 영역은 롤링 배너 관찰(짧음)로 다 잡히지 않아, 결과를 주장한 요소가 있을 때만 화면을 따로 지켜본다.
+    const claimed = (f) => [
+      ...(['reveal', 'modal'].includes(f.type) && f.text ? [f.text] : []),
+      ...(f.tooltip ? [f.tooltip] : []),
+      ...(f.hoverLinks || []).map((l) => l.name),
+    ];
+    const claimants = [...result.features, ...result.common].filter((f) => claimed(f).length);
+    if (claimants.length && Date.now() < analysisDeadline) {
+      await resetState();
+      const sample = async () => {
+        const st = await pageState(page).catch(() => ({ lines: [] }));
+        const links = await page
+          .evaluate(() => Array.from(document.querySelectorAll('a[href]')).filter((a) => a.getBoundingClientRect().width > 0).map((a) => (a.innerText || '').trim().replace(/\s+/g, ' ')).filter(Boolean))
+          .catch(() => []);
+        return new Set([...st.lines, ...links]);
+      };
+      const samples = [await sample()];
+      for (let i = 0; i < IDLE_WATCH_SEC; i++) {
+        await page.waitForTimeout(1000);
+        samples.push(await sample());
+      }
+      const shape = (t) => t.replace(/\d+(?:[.,:]\d+)*/g, '#').replace(/\s+/g, ' ').trim();
+      const all = new Set(samples.flatMap((s) => [...s]));
+      const changing = [...all].filter((t) => !samples.every((s) => s.has(t))).map(shape);
+      const selfChanges = (t) => {
+        const c = shape(t);
+        return changing.some((s) => s === c || (s.length >= 2 && c.startsWith(`${s} `)) || (c.length >= 2 && s.startsWith(`${c} `)));
+      };
+      let demoted = 0;
+      for (const f of claimants) {
+        if (['reveal', 'modal'].includes(f.type) && f.text && selfChanges(f.text)) {
+          Object.assign(f, { type: 'display', reason: `누르지 않아도 바뀌는 영역의 문구("${short(f.text, 15)}")라 동작 확인 제외` });
+          delete f.text;
+          delete f.items;
+          demoted++;
+        }
+        if (f.tooltip && selfChanges(f.tooltip)) {
+          delete f.tooltip;
+          demoted++;
+        }
+        if (f.hoverLinks && f.hoverLinks.length) {
+          const keep = f.hoverLinks.filter((l) => !selfChanges(l.name));
+          if (keep.length !== f.hoverLinks.length) demoted++;
+          if (keep.length) f.hoverLinks = keep;
+          else delete f.hoverLinks;
+        }
+      }
+      if (demoted) {
+        result.selfChanging = demoted;
+        step(`${IDLE_WATCH_SEC}초 동안 누르지 않고 지켜봄 → 저절로 바뀌는 영역(시세 · 속보 등)을 결과로 본 요소 ${demoted}개는 그 결과 확인을 뺌`);
+      } else step(`${IDLE_WATCH_SEC}초 동안 누르지 않고 지켜봄 → 클릭 결과와 겹치는 저절로 바뀌는 영역 없음`);
+    }
+
     // 새 탭 링크 묶음(언론사 로고 · 광고 등 5개 이상): 링크마다 케이스를 만들지 않고 묶음 케이스 하나로
     // (모두 보이는지 + 앞 · 가운데 · 끝 3개는 실제로 새 탭이 열리는지)
     for (const bucket of ['features', 'common']) {
@@ -1739,11 +1799,27 @@ async function analyzePage(newContext, pagePath, { commonSignatures, collectComm
     const liveTexts = [];
     result.texts = result.texts.filter((t) => stillThere(t.text) || !liveTexts.push(t.text));
     result.keyTexts = result.keyTexts.filter((t) => stillThere(t) || !liveTexts.push(t));
+    // 이미지: 열 때마다 바뀌는 로고 · 썸네일(언론사 무작위 노출 등)은 이름이 다시 열었을 때 없으면 뺀다
+    const nowImages = new Set(
+      await page
+        .evaluate(() => Array.from(document.querySelectorAll('img, [role="img"]')).map((el) => (el.getAttribute('alt') || el.getAttribute('aria-label') || '').trim().replace(/\s+/g, ' ')).filter(Boolean))
+        .catch(() => [])
+    );
+    const liveImages = result.images.filter((i) => !nowImages.has(i.name)).length;
+    if (nowImages.size) result.images = result.images.filter((i) => nowImages.has(i.name));
     const liveElements = [];
     for (const bucket of ['features', 'common']) {
       const keep = [];
       for (const f of result[bucket]) {
-        if (f.type === 'linkGroup' || (f.locator && f.locator.anyVisibility)) {
+        if (f.type === 'linkGroup') {
+          // 묶음 안의 링크도 다시 열었을 때 없는 것(헤드라인 · 무작위 로고)은 뺀다. 2개 미만만 남으면 묶음 전체가 실시간 콘텐츠
+          const members = [];
+          for (const m of f.members) if ((await buildLocator(page, { ...m.locator, nth: undefined }).count().catch(() => 1)) > 0) members.push(m);
+          if (members.length >= 2) keep.push(members.length === f.members.length ? f : { ...f, members, label: `${members[0].label} 외 ${members.length - 1}개` });
+          else liveElements.push(f.label);
+          continue;
+        }
+        if (f.locator && f.locator.anyVisibility) {
           keep.push(f);
           continue;
         }
@@ -1759,11 +1835,11 @@ async function analyzePage(newContext, pagePath, { commonSignatures, collectComm
       }
       result[bucket] = keep;
     }
-    if (liveTexts.length || liveElements.length) {
-      result.live = { texts: liveTexts.length, elements: liveElements.length };
+    if (liveTexts.length || liveElements.length || liveImages) {
+      result.live = { texts: liveTexts.length, elements: liveElements.length, images: liveImages };
       cov.live = liveElements.length;
-      result.skipped.push({ reason: `실시간으로 바뀌는 콘텐츠: 다시 열었을 때 바뀐 요소 ${liveElements.length}개 · 문구 ${liveTexts.length}개는 "그대로 보임" 확인에서 제외` });
-      step(`다시 열어 비교 → 바뀐 요소 ${liveElements.length}개 · 문구 ${liveTexts.length}개는 실시간 콘텐츠로 보고 제외${liveElements.length ? ` (예: "${short(String(liveElements[0]), 20)}")` : ''}`);
+      result.skipped.push({ reason: `실시간으로 바뀌는 콘텐츠: 다시 열었을 때 바뀐 요소 ${liveElements.length}개 · 문구 ${liveTexts.length}개${liveImages ? ` · 이미지 ${liveImages}개` : ''}는 "그대로 보임" 확인에서 제외` });
+      step(`다시 열어 비교 → 바뀐 요소 ${liveElements.length}개 · 문구 ${liveTexts.length}개${liveImages ? ` · 이미지 ${liveImages}개` : ''}는 실시간 콘텐츠로 보고 제외${liveElements.length ? ` (예: "${short(String(liveElements[0]), 20)}")` : ''}`);
     }
     // 다음 실행에서 재사용할 수 있게 저장 (화면 캡처 · 오류 목록 제외)
     if (analysisCache && cacheKey && !result.cached) {
@@ -2220,15 +2296,18 @@ function tableTest(t, no) {
     number: ['숫자', String.raw`^[-+]?[\d,]+(\.\d+)?\s*[가-힣%a-zA-Z]{0,3}$`],
   };
   const out = [];
-  out.push(`  test(${JSON.stringify(`${num(no)}. 표 데이터 형식 "${q(heads.join(' · '), 40)}"`)}, async () => {`);
+  const shown = heads.filter((h, i) => h !== heads[i - 1]);
+  out.push(`  test(${JSON.stringify(`${num(no)}. 표 데이터 형식 "${q(shown.join(' · '), 40)}"`)}, async () => {`);
   out.push(`    const { page } = await screen.begin(false);`);
   out.push(`    const data = await tableData(page.getByRole('table').nth(${t.nth}));`);
   out.push(`    const c = checks();`);
   out.push(`    await c.run(${JSON.stringify(`열 구성: ${heads.join(' · ')}`)}, async () => { expect(data.heads).toEqual(${JSON.stringify(heads)}); }, { gate: true });`);
-  out.push(`    await c.run(${JSON.stringify(`모든 행의 칸 수 = 열 ${heads.length}개`)}, async () => {`);
-  out.push(`      const bad = data.rows.filter((r) => r.length !== ${heads.length} && r.length > 1).map((r) => r.join(' | '));`);
-  out.push(`      expect(bad, '열 개수와 칸 수가 다른 행').toEqual([]);`);
-  out.push(`    });`);
+  if (t.layout.evenRows !== false) {
+    out.push(`    await c.run(${JSON.stringify(`모든 행의 칸 수 = 열 ${heads.length}개`)}, async () => {`);
+    out.push(`      const bad = data.rows.filter((r) => r.length !== ${heads.length} && r.length > 1).map((r) => r.join(' | '));`);
+    out.push(`      expect(bad, '열 개수와 칸 수가 다른 행').toEqual([]);`);
+    out.push(`    });`);
+  }
   cols.forEach((col, i) => {
     if (!KIND[col.kind]) return;
     const [label, re] = KIND[col.kind];
@@ -2745,7 +2824,8 @@ function slugOf(pagePath) {
     notices: [
       ...pages.filter((p) => p.errorScreen).map((p) => `${p.path}: 안내 화면 "${p.errorScreen}" 이(가) 열려 이 화면 기준으로만 테스트했습니다 (언어 ${LOCALE}). 기획상 맞는 화면이면 정상이며, 다른 언어 · 지역 · 로그인 조건으로 실행하면 실제 기능을 테스트할 수 있습니다.`),
       ...all.filter((r) => r.timedOut).map((r) => `${r.path}: 분석 시간 상한으로 클릭 요소 ${r.timedOut}개는 동작을 확인하지 않고 노출 · 문구만 확인했습니다.`),
-      ...all.filter((r) => r.live).map((r) => `${r.path}: 다시 열었을 때 바뀐 실시간 콘텐츠(뉴스 · 추천 · 광고 등) 요소 ${r.live.elements}개 · 문구 ${r.live.texts}개는 "그대로 보임" 확인에서 뺐습니다.`),
+      ...all.filter((r) => r.live).map((r) => `${r.path}: 다시 열었을 때 바뀐 실시간 콘텐츠(뉴스 · 추천 · 광고 등) 요소 ${r.live.elements}개 · 문구 ${r.live.texts}개${r.live.images ? ` · 이미지 ${r.live.images}개` : ''}는 "그대로 보임" 확인에서 뺐습니다.`),
+      ...all.filter((r) => r.selfChanging).map((r) => `${r.path}: 누르지 않아도 저절로 바뀌는 영역(시세 · 속보 순환 등)을 클릭 · 마우스 오버 결과로 본 요소 ${r.selfChanging}개는 그 결과 확인을 뺐습니다.`),
       ...(skippedForTime.length ? [`전체 분석 시간 상한(${Math.round(TOTAL_BUDGET_MS / 60000)}분)으로 세부 페이지 ${skippedForTime.length}개는 분석하지 않았습니다: ${skippedForTime.slice(0, 5).join(', ')}${skippedForTime.length > 5 ? ' …' : ''}. 범위를 '입력한 페이지만'으로 하거나 페이지를 나눠 실행하세요.`] : []),
       ...(otherSubdomains.size ? [`다른 서브도메인 ${otherSubdomains.size}곳(${[...otherSubdomains].slice(0, 5).join(', ')}${otherSubdomains.size > 5 ? ' …' : ''})은 세부 페이지로 분석하지 않고 링크 이동만 확인했습니다. 포함하려면 '다른 서브도메인도 포함'을 켜세요.`] : []),
     ],
