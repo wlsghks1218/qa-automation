@@ -1,18 +1,30 @@
-// 저장된 로그인(쿠키 · 저장소) 보호: Electron safeStorage 로 암호화해서 보관한다.
-// Windows 는 DPAPI 라 이 PC 의 같은 Windows 사용자만 풀 수 있다. (macOS 는 키체인)
-// safeStorage 는 Electron 메인 프로세스(앱 준비 후)에서만 쓸 수 있으므로, 개발 모드(node app/server.js)나
-// 암호화를 쓸 수 없는 환경에서는 예전처럼 평문 파일로 두고 경고만 남긴다.
+// 저장된 로그인(쿠키 · 저장소) · 비밀값 보호: Windows DPAPI 로 암호화해서 보관한다 (이 PC 의 같은 Windows 사용자만 풀 수 있음).
+// 암호화를 쓸 수 없는 환경(Windows 가 아님)에서는 로그인을 평문 파일로 두고 경고만 남기며, 비밀값은 저장 자체를 거부한다.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 
 let safeStorage = null;
-try {
-  const electron = require('electron');
-  if (electron && typeof electron === 'object' && electron.safeStorage) safeStorage = electron.safeStorage;
-} catch {
-  // 일반 node 실행
+// Windows: DPAPI 로 암호화한다 (예전 데스크톱 앱의 Electron safeStorage 와 같은 보호 수준)
+// 파일 앞에 표시를 붙여 예전 데스크톱 앱(Electron)이 암호화한 파일과 구분한다 (예전 파일은 풀 수 없으므로 다시 저장해야 함)
+const DPAPI_MARK = Buffer.from('QAKC-DPAPI1:');
+function dpapi(op, b64) {
+  const { spawnSync } = require('child_process');
+  const ps = `Add-Type -AssemblyName System.Security; $in = [Console]::In.ReadToEnd().Trim(); $b = [Convert]::FromBase64String($in); $o = [System.Security.Cryptography.ProtectedData]::${op}($b, $null, 'CurrentUser'); [Convert]::ToBase64String($o)`;
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', ps], { input: b64, encoding: 'utf-8', windowsHide: true, timeout: 30000 });
+  if (r.status !== 0) throw new Error(`암호화 처리 실패: ${(r.stderr || '').trim().slice(0, 200)}`);
+  return Buffer.from(r.stdout.trim(), 'base64');
+}
+if (!safeStorage && process.platform === 'win32') {
+  safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (text) => Buffer.concat([DPAPI_MARK, dpapi('Protect', Buffer.from(String(text), 'utf-8').toString('base64'))]),
+    decryptString: (buf) => {
+      if (!Buffer.isBuffer(buf) || !buf.subarray(0, DPAPI_MARK.length).equals(DPAPI_MARK)) throw new Error('예전 데스크톱 앱이 암호화한 파일이라 열 수 없습니다. 다시 저장해주세요.');
+      return dpapi('Unprotect', buf.subarray(DPAPI_MARK.length).toString('base64')).toString('utf-8');
+    },
+  };
 }
 
 const encryptionAvailable = () => {
@@ -61,7 +73,7 @@ function openSealed(encFile, plainFile) {
 // ─────────────────────────────────────────────────────────────
 // 비밀값 보관소: 비밀번호 · API 토큰 · Basic 인증 등. <dir>/<id>.enc 에 암호화해서 저장한다.
 // 화면 · runConfig · 결과 폴더에는 값이 아니라 id(secretRef)만 오간다. 값은 서버 안에서만 readSecret 으로 꺼낸다.
-// 암호화를 쓸 수 없는 환경(개발 모드 node 실행)에서는 평문으로 남기지 않도록 저장 자체를 거부한다.
+// 암호화를 쓸 수 없는 환경에서는 평문으로 남기지 않도록 저장 자체를 거부한다.
 // ─────────────────────────────────────────────────────────────
 
 const SECRET_ID = /^[a-z0-9][a-z0-9_-]{0,63}$/i;
@@ -74,7 +86,7 @@ function createSecretStore(dir) {
 
   /** value: 문자열 또는 JSON 으로 바꿀 수 있는 값. label 은 목록에 보일 이름(비밀 아님). 반환: id */
   function saveSecret(id, value, label = '') {
-    if (!encryptionAvailable()) throw new Error('이 환경에서는 암호화를 쓸 수 없어 비밀값을 저장하지 않습니다. 설치된 앱에서 입력해주세요.');
+    if (!encryptionAvailable()) throw new Error('이 환경에서는 암호화를 쓸 수 없어 비밀값을 저장하지 않습니다 (Windows 서버에서 입력해주세요).');
     const file = fileOf(id || crypto.randomBytes(8).toString('hex'));
     const payload = JSON.stringify({ label: String(label || ''), savedAt: new Date().toISOString(), value });
     fs.mkdirSync(dir, { recursive: true });

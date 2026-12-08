@@ -322,12 +322,12 @@
 <h2 class="page-break">11. 버전 관리 · 배포</h2>
 <table>
   <tr><th>항목</th><th>방식</th></tr>
-  <tr><td class="k">버전 번호</td><td>0.001 에서 시작해 변경할 때마다 0.001 씩 올림 (<code>npm run version:bump</code>). 앱 상단과 설치 파일 이름에 표시</td></tr>
+  <tr><td class="k">버전 번호</td><td>0.001 에서 시작해 변경할 때마다 0.001 씩 올림 (<code>npm run version:bump</code>). 화면 상단에 표시</td></tr>
   <tr><td class="k">변경 기록</td><td>버전마다 <code>docs/changelog.json</code> 에 변경 내용을 남기고, 이 설명서의 버전 이력 표로 자동 반영 (<code>npm run doc</code>)</td></tr>
   <tr><td class="k">소스 관리</td><td>GitHub <code>wlsghks1218/qa-automation</code> 의 <code>qa-automation-kc</code> 브랜치. 버전마다 커밋 1개</td></tr>
-  <tr><td class="k">배포 태그</td><td>버전마다 <code>qa-kc-v0.0xx</code> 태그. 빌드 설정만 고친 재빌드는 같은 버전에 <code>-r2</code> 를 붙임</td></tr>
-  <tr><td class="k">설치 파일</td><td>Windows: <code>dist/QA_Automation_KC_v{버전}_Setup.exe</code> (로컬 빌드) · Windows/Mac: 태그를 올리면 GitHub Actions 가 빌드 → 실행 결과의 Artifacts 에서 내려받기</td></tr>
-  <tr><td class="k">설치 · 업데이트</td><td>새 설치 파일을 실행하면 기존 버전 위에 덮어 설치. 결과 폴더 · AI 키 · 저장된 로그인 등 설정은 유지</td></tr>
+  <tr><td class="k">배포 태그</td><td>버전마다 <code>qa-kc-v0.0xx</code> 태그</td></tr>
+  <tr><td class="k">실행 (설치 없음)</td><td>이 PC 에서 <code>npm start</code> → 서버 + Cloudflare 주소(접속 키가 든 링크). 다른 사람은 브라우저로 그 주소를 열어 사용. 이 PC 와 서버가 켜져 있는 동안만 접속 가능</td></tr>
+  <tr><td class="k">업데이트</td><td>코드를 받은 뒤 서버를 다시 켬. 설정 · TC 묶음 · 저장된 로그인(<code>%APPDATA%QA_Automation_KC</code>) · 결과 폴더는 유지. Cloudflare 임시 주소는 다시 켤 때마다 바뀜</td></tr>
 </table>
 
 <h2 class="page-break">12. 코드북 (어느 파일이 무엇을 하나)</h2>
@@ -336,7 +336,7 @@
 <h3>12-1. 흐름 단계 → 파일</h3>
 <table>
   <tr><th>단계</th><th>파일</th><th>하는 일</th></tr>
-  <tr><td class="k">앱 시작</td><td><code>app/main.js</code> → <code>app/server.js</code> → <code>app/public/index.html</code></td><td>데스크톱 창을 띄우고, 화면(index.html)과 내부 서버(server.js)를 연결</td></tr>
+  <tr><td class="k">서버 시작</td><td><code>scripts/serve.js</code> → <code>app/server.js</code> → <code>app/public/index.html</code> (브라우저)</td><td>이 PC 에서 서버를 켜고 Cloudflare 주소를 엶. 화면은 브라우저로</td></tr>
   <tr><td class="k">STEP 1 · 입력</td><td><code>app/public/index.html</code> · <code>app/run-config.js</code> · <code>app/projects.js</code></td><td>입력 화면, 실행 설정 한 묶음(runConfig)으로 정리, 사이트별 마지막 설정 기억</td></tr>
   <tr><td class="k">기획서 → TC</td><td><code>app/doc-testcases.js</code> · <code>app/llm.js</code> · <code>app/pdf-pages.js</code></td><td>기획서를 AI 에 보내 TC 작성. 사내 LLM 은 PDF 를 페이지 그림으로 바꿔 6쪽씩 읽고, TC 마다 근거 페이지 확인</td></tr>
   <tr><td class="k">내 TC 파일</td><td><code>app/tc-import.js</code></td><td>CSV · TSV TC 를 열 이름으로 읽고, AI 없이 화면 요소와 짝지음</td></tr>
@@ -356,7 +356,7 @@
 <table>
   <tr><th>파일</th><th>역할</th><th>주요 함수</th></tr>
   <tr><td class="k" colspan="3">앱 (app/)</td></tr>
-  <tr><td><code>main.js</code></td><td>Electron 진입점. 창 · 폴더 선택 대화상자 · 데이터 폴더 지정</td><td>—</td></tr>
+  <tr><td><code>../scripts/serve.js</code></td><td>서버 실행: 데이터 폴더 지정 · Cloudflare 주소 열기 · 링크 출력</td><td>—</td></tr>
   <tr><td><code>server.js</code></td><td>앱 내부 서버. 실행 순서 조율(기획서 → 분석 → 테스트 → 결과), 설정 · API</td><td><code>currentLlm</code> · <code>runJob</code> · <code>saveTcSet</code> · <code>dashboardOf</code> · 실행 · 중지 · 결과 · TC 묶음 API</td></tr>
   <tr><td><code>public/index.html</code></td><td>화면 전체: 탭 4개(Dashboard · TC 작성 · TC 보기 · TC Run) · 진행 · 결과 · AI 설정</td><td><code>showTab</code> · <code>start</code> · <code>buildPicker</code> · <code>drawDash</code></td></tr>
   <tr><td><code>tc-sets.js</code></td><td>TC 묶음 저장소: 저장(테스트 목록 만들기) · 목록 · 이름 · 삭제 · 실행 준비(고른 TC 목록 파일)</td><td><code>create</code> · <code>list</code> · <code>materialize</code> · <code>listTests</code></td></tr>
@@ -372,7 +372,7 @@
   <tr><td><code>cases-report.js</code></td><td>케이스 보기 페이지(cases.html)</td><td><code>buildCasesHtml</code></td></tr>
   <tr><td><code>compare-runs.js</code></td><td>직전 실행 대비 요소 변경 감지</td><td><code>compareAnalysis</code></td></tr>
   <tr><td><code>baseline.js</code></td><td>승인된 기준(분석 결과 + 테스트 코드) 보관 · 재사용</td><td><code>createBaselineStore</code></td></tr>
-  <tr><td><code>secure-store.js</code></td><td>로그인 · 비밀값 암호화(Electron safeStorage), 로그 가림</td><td><code>sealFile</code> · <code>maskSecrets</code></td></tr>
+  <tr><td><code>secure-store.js</code></td><td>로그인 · 비밀값 암호화(Windows DPAPI), 로그 가림</td><td><code>sealFile</code> · <code>maskSecrets</code></td></tr>
   <tr><td><code>playwright.generated.config.js</code></td><td>테스트 실행 설정 (작업자 4 · 재시도 1 · 확인 대기 5초)</td><td>—</td></tr>
   <tr><td><code>progress-reporter.js</code></td><td>테스트 진행을 한 줄씩 출력 → 화면 진행 막대</td><td>—</td></tr>
   <tr><td class="k" colspan="3">하네스 · 생성기 (scripts/)</td></tr>
@@ -383,9 +383,9 @@
   <tr><td><code>lib/typo.js</code></td><td>AI 없이 하는 오타 의심 검사 (자모 거리)</td><td><code>findTypos</code></td></tr>
   <tr><td><code>login-session.js</code> · <code>login-check.js</code></td><td>사람이 직접 로그인하는 창 · 로그인 화면 판별</td><td>—</td></tr>
   <tr><td><code>selftest.js</code></td><td>자가 검증 실행 (정상 모드 오탐 · 버그 모드 감지율)</td><td><code>runTests</code></td></tr>
-  <tr><td><code>build-app.js</code> · <code>build-doc.js</code> · <code>bump-version.js</code> · <code>build-icons.js</code></td><td>설치 파일 빌드 · 이 설명서 PDF · 버전 올리기 · 아이콘</td><td>—</td></tr>
+  <tr><td><code>serve.js</code> · <code>install-browsers.js</code> · <code>build-doc.js</code> · <code>bump-version.js</code></td><td>서버 실행 · 테스트 브라우저 받기 · 이 설명서 PDF · 버전 올리기</td><td>—</td></tr>
   <tr><td class="k" colspan="3">실행 도구 · 자가 검증</td></tr>
-  <tr><td><code>tests/support/site.ts</code></td><td>생성된 테스트가 함께 쓰는 실행 도구. 직접 고치는 테스트 파일이 아니라 도구의 일부(설치 파일에 포함)</td><td><code>openScreen</code> · <code>openPage</code> · <code>dismissPopups</code> · <code>mobileOverflow</code> · <code>axeScan</code></td></tr>
+  <tr><td><code>tests/support/site.ts</code></td><td>생성된 테스트가 함께 쓰는 실행 도구. 직접 고치는 테스트 파일이 아니라 도구의 일부(서버 코드에 포함)</td><td><code>openScreen</code> · <code>openPage</code> · <code>dismissPopups</code> · <code>mobileOverflow</code> · <code>axeScan</code></td></tr>
   <tr><td><code>selftest/fixture-site.js</code></td><td>정상 / 버그 모드로 도는 테스트 사이트 (팝업 · 표 · 시세 티커 · 문서 페이지 등)</td><td>—</td></tr>
   <tr><td><code>selftest/defects.js</code></td><td>심은 버그 목록과 그 버그를 잡아야 하는 케이스</td><td>—</td></tr>
 </table>
@@ -395,7 +395,7 @@
 {{CHANGELOG}}
 
 <h2 class="page-break">14. 배포 기록 (git)</h2>
-<p class="small">GitHub 에 올린 배포 태그 목록입니다. 태그마다 GitHub Actions 가 Windows · Mac 설치 파일을 빌드합니다. <code>-r2</code> 는 빌드 설정만 고쳐 같은 버전을 다시 빌드한 기록입니다.</p>
+<p class="small">GitHub 에 올린 배포 태그 목록입니다. 0.021 부터는 설치 파일 없이 이 PC 에서 서버를 실행합니다 (그 전 태그는 설치 파일을 만든 기록).</p>
 {{DEPLOYLOG}}
 
 </body>

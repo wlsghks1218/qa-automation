@@ -47,8 +47,7 @@
 아래 셋 중 하나로 넣습니다 (위에 있는 것이 우선):
 
 1. 환경 변수: `QA_COMPANY_LLM_URL` = `http://서버주소:11434/v1`, `QA_COMPANY_LLM_MODEL` = `gemma3:27b`
-2. **설치 폴더(QA_Automation_KC.exe 옆)에 `company.json`** — IT 가 배포 도구로 파일 하나만 복사하면 됨 (다시 빌드할 필요 없음)
-3. 빌드 전에 `app/company.json` — 설치 파일에 들어감
+2. `app/company.json` (서버 코드 폴더)
 
 ```json
 { "llmServer": "http://gpu-server.company.local:11434/v1", "llmModel": "gemma3:27b" }

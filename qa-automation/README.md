@@ -1,6 +1,6 @@
 # QA_Automation_KC
 
-URL 또는 기획서(PDF)를 넣으면 테스트 케이스(TC)를 자동으로 만들고 실행해서 결과를 보여주는 데스크톱 프로그램입니다. Windows와 macOS(Apple Silicon)에서 동작합니다.
+URL 또는 기획서(PDF)를 넣으면 테스트 케이스(TC)를 자동으로 만들고 실행해서 결과를 보여주는 프로그램입니다. 서버는 이 PC(Windows)에서 돌고, 화면은 브라우저 · Cloudflare 주소로 씁니다 (설치하는 앱 없음).
 
 ## 사용 방법
 
@@ -46,46 +46,48 @@ URL 또는 기획서(PDF)를 넣으면 테스트 케이스(TC)를 자동으로 �
 | `doc-mappings.json` | 기획서 TC와 화면 요소의 매핑 |
 | `ai-testcases.csv` / `.json` | AI 테스트로 만든 TC, 실행 결과, 발견 이슈 |
 
-## 개발
+
+## 서버 실행 (이 PC)
 
 ```bash
 npm install
-npm run app            # Electron 창으로 실행
-npm run app:browser    # Electron 없이 Edge/Chrome 앱 모드로 실행 (node app/server.js)
+npm run browsers       # 처음 한 번: 테스트 브라우저(Chromium · WebKit · Firefox) 받기
+npm start              # 서버 + Cloudflare 주소. 접속 키가 든 링크를 출력 (%APPDATA%\QA_Automation_KC\share-link.txt 에도 저장)
+npm run start:local    # 서버만: 이 PC 브라우저에서 http://127.0.0.1:4780
+```
+
+- 화면(F/E)은 브라우저로 쓰고, 분석 · TC 작성 · 테스트 실행 · 저장 · 사내 LLM(B/E)은 이 PC 에서 돕니다. **이 PC 와 서버 창이 켜져 있는 동안만** 접속됩니다.
+- Cloudflare 주소는 계정 없이 쓰는 임시 주소라 서버를 다시 켤 때마다 바뀝니다. 링크에 접속 키가 들어 있어 키 없이는 열리지 않습니다. 화면 상단 '🔗 도메인 공유'(이 PC 에서만)에서 새 접속 키 · 끄기/켜기.
+- 원격에서는 폴더 선택 · 로그인 창 · AI 설정 변경을 할 수 없습니다 (이 PC 에 창이 뜨는 기능).
+- 저장된 로그인 · 비밀값은 Windows DPAPI 로 암호화합니다. 예전 데스크톱 앱이 암호화한 로그인은 열 수 없으니 다시 로그인해 저장하세요.
+
+## 개발
+
+```bash
 npm run generate -- https://example.com --scope=all   # 생성기만 실행
 npm run test:generated # 생성된 테스트만 실행
+npm run selftest       # 하네스 자가 검증 (배포 전 필수)
 ```
 
 | 경로 | 역할 |
 |---|---|
-| `app/main.js` | Electron 진입점. 창을 띄우고 데이터 폴더를 지정합니다 |
-| `app/server.js` | 화면에서 받은 요청으로 분석 → 생성 → 실행 → 결과 정리를 수행합니다 |
+| `scripts/serve.js` | 서버 실행 (데이터 폴더 지정 · Cloudflare 주소 열기) |
+| `app/server.js` | 화면에서 받은 요청으로 분석 → 생성 → 실행 → 결과 정리, TC 묶음 · Dashboard · 도메인 공유 |
 | `app/llm.js` | 사내 LLM(Ollama 등) 호출: 기획서를 글자 · 페이지 그림으로 보내고 JSON 결과를 받음 |
 | `app/company.js` | 회사 기본 사내 LLM 서버 주소 (company.json) |
 | `app/tc-sets.js` | TC 묶음 저장 · 목록 · 고른 TC 실행 준비 |
+| `app/secure-store.js` | 로그인 · 비밀값 암호화 (Windows DPAPI) |
 | `app/doc-testcases.js` | 기획서로 TC 작성, TC와 화면 요소 매핑 |
-| `app/site-ai.js` | AI 테스트: 스크린샷과 요소 목록으로 TC 작성, 이슈 보고 |
-| `scripts/generate-specs.js` | 크롤러. 페이지 탐색, 기능 분석, 기능별 spec 생성 |
+| `app/site-ai.js` | AI 로 TC 작성: 스크린샷과 요소 목록으로 TC 작성, 이슈 보고 |
+| `scripts/generate-specs.js` | 하네스. 페이지 탐색, 기능 분석, 기능별 spec 생성 |
 | `scripts/lib/doc-specs.js` | 매핑 결과로 기획서 기준 spec 생성 |
-| `tests/support/site.ts` | 생성된 테스트가 공통으로 쓰는 헬퍼(팝업 처리 등) |
+| `tests/support/site.ts` | 생성된 테스트가 공통으로 쓰는 실행 도구(팝업 처리 등) |
 
-## 버전 관리와 빌드
+## 버전 관리
 
-버전은 `app/version.json`에서 관리합니다. 0.001에서 시작해 수정할 때마다 0.001씩 올립니다.
+버전은 `app/version.json` 에서 관리합니다. 0.001에서 시작해 수정할 때마다 0.001씩 올립니다 (`npm run version:bump`). 버전을 올린 뒤 서버를 다시 켭니다 (`npm start`).
 
-```bash
-npm run version:bump   # 0.001 → 0.002
-npm run build:win      # dist/QA_Automation_KC_v0.002_Setup.exe
-npm run build:mac      # dist/QA_Automation_KC_v0.002_arm64.dmg  (macOS에서만 가능)
-```
-
-- 설치 파일에는 실행 환경(Node), 프로그램 코드, 테스트용 브라우저(Chromium, WebKit, Firefox)가 모두 들어 있습니다. 설치할 PC에 다른 것을 미리 설치할 필요가 없습니다.
-- **맥용 빌드는 macOS에서만 만들 수 있습니다.** 맥북에서 `npm run build:mac`을 실행하거나, GitHub Actions의 **Build QA_Automation_KC** 워크플로를 실행하세요. 워크플로는 Windows용과 Mac용을 함께 만듭니다.
-- 맥 앱은 Apple 서명이 되어 있지 않아 처음 실행할 때 경고가 뜹니다. 앱을 우클릭한 뒤 **열기**를 누르세요. 또는 터미널에서 `xattr -dr com.apple.quarantine /Applications/QA_Automation_KC.app`를 실행하세요.
-
-설치된 앱의 데이터 위치:
-
-| 데이터 | Windows | macOS |
-|---|---|---|
-| 설정 · TC 묶음 | `%APPDATA%\QA_Automation_KC\` | `~/Library/Application Support/QA_Automation_KC/` |
-| 결과 (기본값) | `문서\QA_Automation_KC\` | `~/Documents/QA_Automation_KC/` |
+| 데이터 | 위치 |
+|---|---|
+| 설정 · TC 묶음 · 저장된 로그인(암호화) | `%APPDATA%\QA_Automation_KC\` |
+| 결과 (기본값) | `문서\QA_Automation_KC\` |

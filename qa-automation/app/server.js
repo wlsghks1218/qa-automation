@@ -1378,7 +1378,7 @@ function start({ port = 0, hooks: overrides = {} } = {}) {
   });
 }
 
-module.exports = { start, summarizeReport, APP_NAME, VERSION };
+module.exports = { start, summarizeReport, startShare, stopShare, APP_NAME, VERSION };
 
 // ─────────────────────────────────────────────────────────────
 // 개발 모드 단독 실행: node app/server.js  (Edge/Chrome 앱 모드 창으로 열기)

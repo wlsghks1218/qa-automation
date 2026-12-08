@@ -1,34 +1,21 @@
 {
   "name": "qa-automation-kc",
   "version": "1.0.0",
-  "description": "URL/기획서 기반 TC 자동 생성 및 테스트 실행 프로그램",
-  "main": "app/main.js",
+  "description": "URL/기획서 기반 TC 자동 생성 · 실행 서버 (화면은 브라우저 · 도메인으로)",
   "type": "commonjs",
   "scripts": {
+    "start": "node scripts/serve.js",
+    "start:local": "node scripts/serve.js --no-share",
     "generate": "node scripts/generate-specs.js",
     "test:generated": "npx playwright test --config app/playwright.generated.config.js",
-    "app": "electron .",
-    "app:browser": "node app/server.js",
     "version:bump": "node scripts/bump-version.js",
     "doc": "node scripts/build-doc.js",
     "selftest": "node scripts/selftest.js",
-    "build:win": "node scripts/build-app.js win",
-    "build:mac": "node scripts/build-app.js mac",
-    "build": "node scripts/build-app.js"
-  },
-  "pkg": {
-    "assets": [
-      "tests/**/*",
-      "playwright/.auth/**/*",
-      "scripts/**/*"
-    ]
+    "browsers": "node scripts/install-browsers.js"
   },
   "keywords": [],
   "devDependencies": {
-    "@types/node": "^26.6.3",
-    "@yao-pkg/pkg": "^5.16.1",
-    "electron": "^38.8.6",
-    "electron-builder": "^26.18.0"
+    "@types/node": "^26.6.3"
   },
   "dependencies": {
     "@axe-core/playwright": "^4.14.0",
@@ -37,65 +24,5 @@
     "openai": "^7.45.0",
     "pdfjs-dist": "4.10.38"
   },
-  "productName": "QA_Automation_KC",
-  "author": "KC",
-  "build": {
-    "appId": "com.kc.qa-automation",
-    "productName": "QA_Automation_KC",
-    "directories": {
-      "output": "dist",
-      "buildResources": "build"
-    },
-    "asar": false,
-    "files": [
-      "package.json",
-      "app/**/*",
-      "!app/.profile/**",
-      "scripts/**/*",
-      "tests/support/**/*"
-    ],
-    "extraResources": [
-      {
-        "from": "build/pw-browsers",
-        "to": "pw-browsers"
-      }
-    ],
-    "win": {
-      "target": [
-        "nsis"
-      ],
-      "icon": "app/icon.ico"
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "shortcutName": "QA_Automation_KC",
-      "artifactName": "${productName}_v${env.QA_DISPLAY_VERSION}_Setup.${ext}"
-    },
-    "mac": {
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64"
-          ]
-        }
-      ],
-      "icon": "build/icon.png",
-      "category": "public.app-category.developer-tools",
-      "identity": "-",
-      "hardenedRuntime": false,
-      "gatekeeperAssess": false,
-      "signIgnore": [
-        "Contents/Resources/pw-browsers/"
-      ],
-      "artifactName": "${productName}_v${env.QA_DISPLAY_VERSION}_${arch}.${ext}"
-    }
-  },
-  "allowScripts": {
-    "electron@38.8.6": true,
-    "electron-winstaller@5.4.0": true
-  }
+  "author": "KC"
 }
