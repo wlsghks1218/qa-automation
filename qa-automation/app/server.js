@@ -1087,11 +1087,18 @@ function startShare() {
   if (share && share.url) return Promise.resolve(shareView());
   return new Promise((resolve, reject) => {
     const port = server.address().port;
-    const child = spawn(cloudflaredExe(), ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`], { windowsHide: true });
+    // 고정 주소: settings.json 의 namedTunnel { name, host } (cloudflared tunnel login · create · route dns 로 만든 터널)
+    // 없으면 계정 없이 쓰는 임시 주소(trycloudflare.com, 켤 때마다 바뀜)
+    const named = settings.namedTunnel && settings.namedTunnel.name && settings.namedTunnel.host ? settings.namedTunnel : null;
+    const args = named
+      ? ['tunnel', '--no-autoupdate', 'run', '--url', `http://127.0.0.1:${port}`, named.name]
+      : ['tunnel', '--no-autoupdate', '--url', `http://127.0.0.1:${port}`];
+    const child = spawn(cloudflaredExe(), args, { windowsHide: true });
     share = { child, url: null, startedAt: Date.now() };
     const timer = setTimeout(() => { stopShare(); reject(new Error('Cloudflare 주소를 30초 안에 받지 못했습니다. 인터넷 연결을 확인해주세요.')); }, 30000);
     const onData = (d) => {
-      const m = String(d).match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
+      const text = String(d);
+      const m = named ? (/Registered tunnel connection/i.test(text) ? [`https://${named.host}`] : null) : text.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com/i);
       if (m && share && !share.url) {
         share.url = m[0];
         clearTimeout(timer);

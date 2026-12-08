@@ -245,5 +245,14 @@
       "기획서 파일 여러 개(파일당 40MB · 합쳐 150MB) · 기획서 링크 여러 개(한 줄에 하나)를 한 번에: 문서마다 따로 읽고 TC 를 합침 (TC 마다 어느 문서에서 나왔는지 근거에 남김)",
       "TC 묶음 이름은 입력란 위가 아니라 작성 버튼 바로 위로"
     ]
+  },
+  {
+    "version": "0.024",
+    "date": "2026-12-08",
+    "tag": "qa-kc-v0.024",
+    "changes": [
+      "고정 주소: settings.json 에 namedTunnel { name, host } 가 있으면 Cloudflare 이름 있는 터널로 열어 주소가 바뀌지 않음 (qa.kcplayground.com). 없으면 예전처럼 임시 주소",
+      "설정 방법: cloudflared tunnel login → tunnel create → tunnel route dns (README '고정 주소')"
+    ]
   }
 ]

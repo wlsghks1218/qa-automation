@@ -58,7 +58,8 @@ npm run start:local    # 서버만: 이 PC 브라우저에서 http://127.0.0.1:4
 ```
 
 - 화면(F/E)은 브라우저로 쓰고, 분석 · TC 작성 · 테스트 실행 · 저장 · 사내 LLM(B/E)은 이 PC 에서 돕니다. **이 PC 와 서버 창이 켜져 있는 동안만** 접속됩니다.
-- Cloudflare 주소는 계정 없이 쓰는 임시 주소라 서버를 다시 켤 때마다 바뀝니다. 링크에 접속 키가 들어 있어 키 없이는 열리지 않습니다. 화면 상단 '🔗 도메인 공유'(이 PC 에서만)에서 새 접속 키 · 끄기/켜기.
+- **고정 주소**: `%APPDATA%QA_Automation_KCsettings.json` 에 `"namedTunnel": { "name": "kc-qa", "host": "qa.kcplayground.com" }` 가 있으면 그 주소로 엽니다 (지금 설정). 처음 한 번만: `cloudflared tunnel login` (브라우저에서 도메인 선택) → `cloudflared tunnel create kc-qa` → `cloudflared tunnel route dns kc-qa qa.kcplayground.com`.
+- namedTunnel 이 없으면 계정 없이 쓰는 임시 주소(trycloudflare.com)라 서버를 다시 켤 때마다 바뀝니다. 링크에 접속 키가 들어 있어 키 없이는 열리지 않습니다. 화면 상단 '🔗 도메인 공유'(이 PC 에서만)에서 새 접속 키 · 끄기/켜기.
 - 원격에서는 폴더 선택 · 로그인 창 · AI 설정 변경을 할 수 없습니다 (이 PC 에 창이 뜨는 기능).
 - 저장된 로그인 · 비밀값은 Windows DPAPI 로 암호화합니다. 예전 데스크톱 앱이 암호화한 로그인은 열 수 없으니 다시 로그인해 저장하세요.
 
