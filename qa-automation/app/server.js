@@ -804,6 +804,8 @@ async function runJob(config) {
 
   state.running = true;
   state.stopRequested = false;
+  // 중지할 때 사내 LLM 요청도 끊는다 (기획서 읽기 · 짝짓기 · AI 로 TC 작성)
+  state.abort = new AbortController();
   state.progress = null;
   state.logs = [];
   state.result = null;
@@ -817,7 +819,7 @@ async function runJob(config) {
     doc: null, ai: null, tests: null, reportUrl: null, errors: [],
     task, ...(fromSet ? { tcSet: { id: fromSet.id, name: fromSet.name } } : {}),
   };
-  const llm = currentLlm();
+  const llm = { ...currentLlm(), signal: state.abort && state.abort.signal };
   if (config.aiSkipped) log(`[사내 LLM] 서버에 연결할 수 없어 AI 기대 동작 TC 는 빼고, 사이트를 눌러 본 동작으로만 역 TC 를 만듭니다 (${config.aiSkipped}).`);
   let mappings = null;
   let plan = null; // 생성기 케이스 목록 (cases.json)
@@ -1434,6 +1436,7 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && pathname === '/api/stop') {
       if (!state.running) return json(res, 400, { error: '실행 중인 테스트가 없습니다.' });
       state.stopRequested = true;
+      if (state.abort) state.abort.abort();
       setPhase('중지하는 중…');
       log('[중지] 사용자가 중지를 요청했습니다. 실행 중인 분석·테스트와 브라우저를 종료합니다.');
       killTree(state.child);

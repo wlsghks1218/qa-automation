@@ -91,7 +91,7 @@ function extractJson(text) {
   return start >= 0 && end > start ? body.slice(start, end + 1) : body;
 }
 
-async function local({ apiKey, model, parts, schema, baseUrl }) {
+async function local({ apiKey, model, parts, schema, baseUrl, signal }) {
   // 사내 서버는 큰 문서에서 느릴 수 있어 넉넉히 기다린다
   // GPU 없는 PC 에서는 큰 기획서 한 번에 수십 분이 걸릴 수 있어 30분까지 기다린다 (longFetch 로 Node 기본 5분 제한 없음)
   const client = new OpenAI({ apiKey: apiKey || 'local', baseURL: baseUrl, timeout: 30 * 60 * 1000, maxRetries: 1, fetch: longFetch });
@@ -103,7 +103,8 @@ async function local({ apiKey, model, parts, schema, baseUrl }) {
   }
   const rule = `\n\n[출력 형식] 설명 없이 아래 JSON 스키마에 맞는 JSON 하나만 출력하세요. 문자열 값은 한국어로 쓰세요.\n${JSON.stringify(schema)}`;
   const messages = [{ role: 'user', content: [...content, { type: 'text', text: rule }] }];
-  const ask = async (format) => (await client.chat.completions.create({ model, messages, temperature: 0.2, response_format: format })).choices[0].message.content;
+  // signal: 실행 '중지' 를 누르면 보낸 요청을 바로 끊는다
+  const ask = async (format) => (await client.chat.completions.create({ model, messages, temperature: 0.2, response_format: format }, { signal })).choices[0].message.content;
   let text;
   try {
     text = await ask({ type: 'json_schema', json_schema: { name: 'result', schema, strict: false } });
@@ -130,7 +131,8 @@ const isReady = ({ provider, apiKey, baseUrl }) => {
   return !!info && (info.local ? !!baseUrl : !!apiKey);
 };
 
-async function generateJson({ provider, apiKey, model, parts, schema, baseUrl }) {
+async function generateJson({ provider, apiKey, model, parts, schema, baseUrl, signal }) {
+  if (signal && signal.aborted) throw new Error('사용자가 중지했습니다.');
   const info = PROVIDERS[provider];
   if (!info) throw new Error(`알 수 없는 AI 공급자: ${provider}`);
   if (!isReady({ provider, apiKey, baseUrl })) {
@@ -138,7 +140,7 @@ async function generateJson({ provider, apiKey, model, parts, schema, baseUrl })
   }
   let text;
   try {
-    text = await CALLERS[provider]({ apiKey, model: model || info.defaultModel, parts, schema, baseUrl });
+    text = await CALLERS[provider]({ apiKey, model: model || info.defaultModel, parts, schema, baseUrl, signal });
   } catch (e) {
     if (info.local && /ECONNREFUSED|ENOTFOUND|fetch failed|Connection error/i.test(`${e.message} ${e.cause && e.cause.code}`)) {
       throw new Error(`사내 LLM 서버(${baseUrl})에 연결할 수 없습니다. 서버가 켜져 있는지, 주소가 맞는지 확인해주세요.`);
